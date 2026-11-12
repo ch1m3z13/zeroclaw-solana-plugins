@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+    "core",
+    "hosted",
+    "plugins/arc-pay-router",
+    "plugins/payment-watch",
+    "plugins/solana-pay-request",
+    "plugins/token-risk-check",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1

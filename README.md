@@ -1,13 +1,34 @@
-# ZeroClaw Solana Plugins
+# Solana Payments
 
-**Open-source WASM tool plugins that make Solana payments safe-by-default for AI agents.**
-Built for the [Solana Foundation Nigeria Grants](https://superteam.fun/earn/grants/solana-foundation-nigeria-grants/)
-(Superteam Nigeria) — advancing **Payments** (Solana Pay P2P + commerce) and
-**Developer Tooling** for a more censorship-resistant Solana.
+**Non-custodial Solana payment tooling, evolving into a standalone hosted platform for multiple merchants.**
 
-> Four WASM tool plugins for the [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw)
-> AI agent runtime. Pure-Rust core, zero wasm dependencies, host-testable with mock RPC,
-> fail-closed, and custody-aware (T1: propose-only, never sign).
+## Hosted platform: devnet wallets and invoices
+
+The standalone API-only Rust/PostgreSQL backend in [`hosted/`](hosted/README.md)
+now includes owner-signed receiving-wallet proofs, exact-amount devnet USDC
+invoices with idempotent creation, scoped API-key access, and public **JSON
+checkout, not a UI**. Managed OIDC onboarding, independent operator approval,
+forced tenant RLS, and transactional audit events remain in place.
+
+**Mainnet remains disabled in every approval state.** Nonsuspended merchants can
+create devnet invoices in any approval state after verifying a default wallet.
+The fixed devnet allowlist is not live mint/RPC risk assessment; test tokens have
+no monetary value. There is no dashboard, wallet UI, settlement worker, payment
+verification, or `paid` status: invoices only render `pending` → `expired`.
+No signing keys are collected. Existing deployments need `PAYMENT_ORIGIN`,
+migrations `0002`/`0003`, and additional restricted runtime grants. Start with the
+[setup and interface guide](hosted/README.md) and [configuration template](hosted/config.example).
+
+## Existing ZeroClaw integrations
+
+The four WASM plugins for the [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw)
+AI agent runtime remain available as integrations, not a requirement for the hosted
+backend. They use a shared Rust core and return read-only results or unsigned
+payment artifacts.
+
+Originally built for the [Solana Foundation Nigeria Grants](https://superteam.fun/earn/grants/solana-foundation-nigeria-grants/)
+(Superteam Nigeria), advancing **Payments** (Solana Pay P2P + commerce) and
+**Developer Tooling**.
 
 ## Why this matters
 
@@ -16,12 +37,16 @@ sign transactions can be prompted into sending funds to a scam token, a drained 
 or a malicious contract. This project is a **payment safety layer** that sits between
 the agent and the chain:
 
-- **Every payment is risk-gated.** Tokens are scored green/amber/red from on-chain data
-  (mint authority, freeze authority, Token-2022 extensions, holder concentration, LP status).
+- **Token-risk assessment.** Tokens are scored green/amber/red from available on-chain
+  and external data (mint authority, freeze authority, Token-2022 extensions, holder
+  concentration, LP status). These heuristics are not a guarantee of token safety.
 - **The agent never holds the keys.** Plugins return *unsigned proposals* only. A human or a
   Squads multisig disposes. Custody stays T1 — "the agent proposes, the multisig disposes."
-- **Fail-closed.** RPC errors, unknown tokens, and red risk scores all surface as errors —
-  never a fabricated success. No "skip check" parameter exists anywhere (prompt-injection safe).
+- **Safety work remains.** The legacy payment plugin permits disabling its risk check,
+  some risk lookups fall back to defaults, and the watcher is not production-grade
+  settlement verification. The hosted backend does not expose these legacy payment
+  operations; payment correctness and trusted policy enforcement must be completed
+  before live payments are enabled.
 
 ## The four plugins
 
@@ -32,7 +57,7 @@ the agent and the chain:
 | [`payment-watch`](plugins/payment-watch/) | T0 | Watch an address for expected payments |
 | [`arc-pay-router`](plugins/arc-pay-router/) | T1 | Propose multi-chain routes via Arc (Solana ↔ EVM) |
 
-## The combined pitch: a payment terminal that can't be scammed
+## Target workflow: a risk-checked payment terminal
 
 1. DM your agent *"charge table 4 for 25 USDC"*
 2. `solana-pay-request` calls `token-risk-check` on USDC → green
@@ -47,8 +72,14 @@ Solana leg and still T1 (propose-only).
 ## Architecture
 
 ```
-core/                    # Pure Rust, no wasm deps
-├── rpc.rs              # JSON-RPC over pluggable transport (waki on wasm, mock on host)
+hosted/                  # API-only Axum/PostgreSQL devnet invoice backend
+├── src/                 # OIDC, onboarding, wallet proofs, invoices, JSON checkout
+├── migrations/          # Schema + forced tenant RLS + immutable invoice snapshots
+└── tests/               # Isolation, onboarding, wallet and invoice lifecycle tests
+
+core/                    # Shared Rust primitives
+├── amount.rs           # Exact decimal-string / integer-base-unit amounts
+├── rpc.rs              # Pluggable RPC; optional native HTTP, waki on wasm
 ├── mint.rs             # SPL Token + Token-2022 TLV decoding
 ├── risk.rs             # Risk scoring engine (green/amber/red)
 ├── pay.rs              # Solana Pay URL construction
@@ -77,19 +108,30 @@ README.md          # what it does, config keys, custody tier, threat model
 ## Build & test
 
 ```bash
-# Host tests — no wasm toolchain or network needed
-cd core && cargo test --offline
-cd plugins/token-risk-check && cargo test --offline
-cd plugins/solana-pay-request && cargo test --offline
-cd plugins/payment-watch && cargo test --offline
-cd plugins/arc-pay-router && cargo test --offline
+# Run from the repository root. Dependencies must be downloaded on first use.
+# Normal host tests need no WASM toolchain, live RPC, or PostgreSQL.
+cargo test --workspace --locked
+
+# Native HTTP transport tests use local HTTP fixtures, not live RPC.
+cargo test -p zeroclaw-solana-core --features native-http --locked
+
+# PostgreSQL tests require a disposable test administrator connection.
+# See hosted/README.md for DATABASE_URL and privilege requirements.
+cargo test -p solana-payments-hosted --locked -- --ignored
 
 # WASM components
 rustup target add wasm32-wasip2
-cd plugins/<plugin> && cargo build --target wasm32-wasip2 --release
+cargo build -p <plugin> --target wasm32-wasip2 --release --locked
+
+# Build every plugin component (one invocation each — see note below)
+for p in token-risk-check solana-pay-request payment-watch arc-pay-router; do
+  cargo build -p "$p" --target wasm32-wasip2 --release --locked
+done
 ```
 
-CI runs the host tests on every push (see `.github/workflows/ci.yml`).
+CI runs workspace tests, native HTTP tests, PostgreSQL-backed onboarding tests, and a
+wasm-component build job that compiles all four plugins (see `.github/workflows/ci.yml`).
+The root workspace lockfile is tracked.
 
 ## Custody design
 
@@ -114,8 +156,17 @@ milestone plan and funding use.
   dependency at all — mint decoding and transaction assembly are hand-rolled from raw
   on-chain bytes.
 - Token-2022 TLV parsing hand-rolled (spl-token-2022 won't compile clean for wasm).
-- `RpcClient::new` is wasm-only (uses `waki`); host tests inject `MockTransport` via
-  `RpcClient::with_transport`.
+- `RpcClient::new` uses `waki` on WASM and a bounded, redirect-disabled HTTP client
+  on native builds with the `native-http` feature. Without that feature native
+  callers must inject a transport via `RpcClient::with_transport`.
+- The native HTTP client is blocking; call it from blocking code, not directly on
+  an async executor thread.
+- Build plugin components **one `cargo build -p` at a time**. A combined
+  `cargo build -p token-risk-check -p solana-pay-request` unifies features across the
+  dependency graph, re-enabling `token-risk-check`'s default `component` feature where
+  `solana-pay-request` depends on it with `default-features = false`, and the link fails
+  with `duplicate symbol: zeroclaw:plugin/tool@0.1.0#execute`. Host tests never catch this
+  because the shims are behind `#[cfg(target_family = "wasm")]`.
 
 ## License
 

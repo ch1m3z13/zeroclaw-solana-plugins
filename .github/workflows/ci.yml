@@ -18,16 +18,77 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            core/target
-            plugins/*/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
-      - name: Test core
-        run: cd core && cargo test
-      - name: Test token-risk-check
-        run: cd plugins/token-risk-check && cargo test
-      - name: Test solana-pay-request
-        run: cd plugins/solana-pay-request && cargo test
-      - name: Test payment-watch
-        run: cd plugins/payment-watch && cargo test
-      - name: Test arc-pay-router
-        run: cd plugins/arc-pay-router && cargo test
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Check hosted formatting
+        run: cargo fmt -p solana-payments-hosted -- --check
+      - name: Test workspace
+        run: cargo test --workspace --locked
+      - name: Test native RPC transport
+        run: cargo test -p zeroclaw-solana-core --features native-http --locked
+
+  wasm-plugins:
+    name: WASM plugin components
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-wasm-cargo-${{ hashFiles('Cargo.lock') }}
+      # The wasm shims are behind #[cfg(target_family = "wasm")] and are never
+      # compiled by host tests, so they must be built explicitly or they rot.
+      #
+      # Each plugin is built in its OWN invocation on purpose. Building them in a
+      # single `cargo build -p a -p b` unifies features across the graph, which
+      # re-enables token-risk-check's default `component` feature for
+      # solana-pay-request and produces duplicate WIT component-export symbols
+      # at link time. Separate invocations match how each artifact is released.
+      - name: Build all plugin components
+        run: |
+          set -euo pipefail
+          for p in token-risk-check solana-pay-request payment-watch arc-pay-router; do
+            echo "::group::building $p"
+            cargo build --release --locked --target wasm32-wasip2 -p "$p"
+            echo "::endgroup::"
+          done
+
+  onboarding-postgres:
+    name: PostgreSQL tenant isolation and onboarding
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-postgres-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Test schema, runtime grants, isolation, and approval workflow
+        run: cargo test -p solana-payments-hosted --locked -- --ignored

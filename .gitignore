@@ -1,5 +1,14 @@
 target/
-Cargo.lock
+**/Cargo.lock
+!/Cargo.lock
+
+# Local credentials and environment overrides (keep templates trackable).
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
 
 # editor / OS noise
 .DS_Store

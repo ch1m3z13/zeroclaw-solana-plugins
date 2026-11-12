@@ -3,9 +3,8 @@ use serde::{Deserialize, Serialize};
 
 /// Abstraction over the blocking HTTP transport.
 ///
-/// The wasm build uses `waki` (see `WakiTransport`). Host builds and tests
-/// inject a `MockTransport` so the core can be exercised with no live network
-/// and no wasm toolchain (plan global constraint: "host-run tests, mock RPC").
+/// WASM uses `waki`; native builds can opt into `NativeHttpTransport` with
+/// `native-http`. Tests and callers can always inject their own transport.
 pub trait Transport {
     fn post(&self, url: &str, api_key: Option<&str>, body: &[u8]) -> Result<Vec<u8>, String>;
 }
@@ -49,14 +48,86 @@ impl Transport for MockTransport {
     }
 }
 
-/// Host-only default transport. Errors if a request is actually issued —
-/// host code must inject `MockTransport` (or a real one) before calling RPC.
+/// Default native transport without `native-http`. Errors on actual requests;
+/// callers can still inject a mock or their own transport.
 #[allow(dead_code)]
 struct NullTransport;
 
 impl Transport for NullTransport {
     fn post(&self, _url: &str, _api_key: Option<&str>, _body: &[u8]) -> Result<Vec<u8>, String> {
         Err("RpcClient::new on host has no transport; inject one via with_transport".to_string())
+    }
+}
+
+/// Blocking native RPC transport with rustls, no redirects, a 5-second connect
+/// timeout and a 20-second total request timeout. Construction failures are
+/// returned on `post`, keeping `RpcClient::new` infallible.
+///
+/// Run this blocking transport outside async executor threads (for example in
+/// `tokio::task::spawn_blocking` when integrating with an async hosted service).
+#[cfg(all(not(target_family = "wasm"), feature = "native-http"))]
+pub struct NativeHttpTransport {
+    client: Result<reqwest::blocking::Client, String>,
+}
+
+#[cfg(all(not(target_family = "wasm"), feature = "native-http"))]
+impl NativeHttpTransport {
+    pub fn new() -> Self {
+        Self {
+            client: reqwest::blocking::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(5))
+                .timeout(std::time::Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| "http: client initialization failed".to_string()),
+        }
+    }
+}
+
+#[cfg(all(not(target_family = "wasm"), feature = "native-http"))]
+impl Default for NativeHttpTransport {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(all(not(target_family = "wasm"), feature = "native-http"))]
+impl Transport for NativeHttpTransport {
+    fn post(&self, url: &str, api_key: Option<&str>, body: &[u8]) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+
+        let client = self.client.as_ref().map_err(Clone::clone)?;
+        let mut request = client
+            .post(url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_vec());
+        if let Some(key) = api_key {
+            request = request.bearer_auth(key);
+        }
+        // reqwest errors can contain URL credentials/query keys. Never expose
+        // their Display/Debug output, response bodies, or authorization headers.
+        let response = request.send().map_err(|error| {
+            if error.is_timeout() {
+                "http: request timed out".to_string()
+            } else {
+                "http: request failed".to_string()
+            }
+        })?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("http: status {}", status.as_u16()));
+        }
+        // Bound untrusted RPC responses as well as their download time.
+        const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        response
+            .take(MAX_RESPONSE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "http: response read failed".to_string())?;
+        if bytes.len() as u64 > MAX_RESPONSE_BYTES {
+            return Err("http: response exceeds size limit".to_string());
+        }
+        Ok(bytes)
     }
 }
 
@@ -98,16 +169,21 @@ impl RpcClient {
         }
     }
 
-    /// Construct for the host. The host path must inject a real transport
-    /// (e.g. `MockTransport`) before issuing requests; calling a method on a
-    /// `new`-built client will error with a clear message.
-    #[cfg(not(target_family = "wasm"))]
+    /// Construct for native builds without HTTP support. Inject a transport
+    /// before issuing requests, or enable the `native-http` feature.
+    #[cfg(all(not(target_family = "wasm"), not(feature = "native-http")))]
     pub fn new(_url: String, _api_key: Option<String>) -> Self {
         Self {
             url: _url,
             api_key: _api_key,
             transport: Box::new(NullTransport),
         }
+    }
+
+    /// Construct with the blocking reqwest/rustls transport on native builds.
+    #[cfg(all(not(target_family = "wasm"), feature = "native-http"))]
+    pub fn new(url: String, api_key: Option<String>) -> Self {
+        Self::with_transport(url, api_key, Box::new(NativeHttpTransport::new()))
     }
 
     /// Construct with an explicit transport — used by host tests with `MockTransport`.
@@ -315,6 +391,58 @@ mod tests {
                 handler: Box::new(handler),
             }),
         )
+    }
+
+    #[cfg(all(not(target_family = "wasm"), not(feature = "native-http")))]
+    #[test]
+    fn native_default_without_feature_keeps_null_transport() {
+        let client = RpcClient::new("http://127.0.0.1:1".into(), None);
+        let error = client.post_json("getHealth", None).unwrap_err();
+        assert!(error.contains("no transport"));
+    }
+
+    #[cfg(all(not(target_family = "wasm"), feature = "native-http"))]
+    #[test]
+    fn native_http_request_timeout_is_bounded_and_redacted() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/?api-key=secret", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < deadline);
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("accept failed: {error}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut bytes = [0; 1024];
+            let _ = stream.read(&mut bytes);
+            // Keep the connection open without responding beyond the deadline.
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        let transport = NativeHttpTransport {
+            client: reqwest::blocking::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_millis(200))
+                .build()
+                .map_err(|_| "http: client initialization failed".to_string()),
+        };
+        assert_eq!(
+            transport.post(&url, Some("secret"), b"{}").unwrap_err(),
+            "http: request timed out"
+        );
+        server.join().unwrap();
     }
 
     #[test]
