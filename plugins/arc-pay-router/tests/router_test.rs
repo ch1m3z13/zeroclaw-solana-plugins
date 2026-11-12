@@ -26,7 +26,8 @@ fn mock_client() -> ArcClient {
         } else {
             Ok(serde_json::to_vec(&serde_json::json!({
                 "jsonrpc": "2.0", "id": 1, "result": {"balances": []}
-            })).unwrap())
+            }))
+            .unwrap())
         }
     };
     ArcClient::with_transport(
@@ -69,15 +70,7 @@ fn transport_error_returns_error() {
             handler: Box::new(bad),
         }),
     );
-    let result = quote(
-        &client,
-        "solana",
-        "ethereum",
-        "X",
-        "Y",
-        1,
-        Optimize::Fee,
-    );
+    let result = quote(&client, "solana", "ethereum", "X", "Y", 1, Optimize::Fee);
     match result {
         arc_pay_router::router::RouteResult::Error { message: _ } => {}
         other => panic!("expected Error, got {:?}", other),
@@ -89,7 +82,8 @@ fn empty_routes_returns_no_route() {
     let handler = move |_url: &str, _key: Option<&str>, _req: &[u8]| {
         Ok(serde_json::to_vec(&serde_json::json!({
             "jsonrpc": "2.0", "id": 1, "result": {"routes": []}
-        })).unwrap())
+        }))
+        .unwrap())
     };
     let client = ArcClient::with_transport(
         String::from(DEFAULT_ARC_URL),
@@ -97,15 +91,7 @@ fn empty_routes_returns_no_route() {
             handler: Box::new(handler),
         }),
     );
-    let result = quote(
-        &client,
-        "solana",
-        "ethereum",
-        "X",
-        "Y",
-        1,
-        Optimize::Fee,
-    );
+    let result = quote(&client, "solana", "ethereum", "X", "Y", 1, Optimize::Fee);
     match result {
         arc_pay_router::router::RouteResult::NoRoute { .. } => {}
         other => panic!("expected NoRoute, got {:?}", other),

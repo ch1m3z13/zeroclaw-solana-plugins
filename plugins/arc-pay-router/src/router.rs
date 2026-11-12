@@ -3,8 +3,24 @@
 
 pub use zeroclaw_solana_core::arc::ArcClient;
 use zeroclaw_solana_core::arc::DEFAULT_ARC_URL;
+pub use zeroclaw_solana_core::types::ConfigSection;
 pub use zeroclaw_solana_core::types::RouteResult;
 pub use zeroclaw_solana_core::types::{ChainId, Optimize, RouteQuote, RouteRequest};
+
+/// Build an `ArcClient` for the wasm runtime from the host-provided config section.
+///
+/// The Arc base URL is overridable via the `arc_url` config key; it falls back to
+/// `DEFAULT_ARC_URL`. Risk thresholds are applied from the same section so the
+/// Solana-leg gate uses host configuration rather than silent defaults.
+#[cfg(target_family = "wasm")]
+pub fn client_from_config(config: &ConfigSection) -> ArcClient {
+    let url = config
+        .get("arc_url")
+        .map(String::as_str)
+        .unwrap_or(DEFAULT_ARC_URL)
+        .to_string();
+    ArcClient::new(url).with_risk_config(config)
+}
 
 /// Build and return the best eligible route for `req`.
 ///

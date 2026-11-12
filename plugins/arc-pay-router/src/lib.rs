@@ -10,9 +10,8 @@ mod component {
         features: ["plugins-wit-v0"],
     });
 
-    use std::collections::HashMap;
-
-    use crate::router::{build_route, RouteRequest};
+    use crate::router::RouteRequest;
+    use crate::router::RouteResult;
     use exports::zeroclaw::plugin::plugin_info::Guest as PluginInfo;
     use exports::zeroclaw::plugin::tool::{Guest as Tool, ToolResult};
     use zeroclaw::plugin::logging::{
@@ -102,7 +101,11 @@ mod component {
             let parsed: ExecuteArgs = match serde_json::from_str(&args) {
                 Ok(a) => a,
                 Err(e) => {
-                    emit(PluginAction::Fail, PluginOutcome::Failure, "invalid arguments");
+                    emit(
+                        PluginAction::Fail,
+                        PluginOutcome::Failure,
+                        "invalid arguments",
+                    );
                     return Ok(ToolResult {
                         success: false,
                         output: String::new(),
@@ -121,7 +124,8 @@ mod component {
                     success: false,
                     output: String::new(),
                     error: Some(
-                        "T2 execution (sign+submit) not exposed. Set propose_only=true for T1.".into(),
+                        "T2 execution (sign+submit) not exposed. Set propose_only=true for T1."
+                            .into(),
                     ),
                 });
             }
@@ -143,22 +147,48 @@ mod component {
             };
 
             match crate::router::build_route(&make_client(&parsed.config), &req) {
-                Ok(result) => {
+                RouteResult::Ok { routes } => {
+                    let result = serde_json::json!({
+                        "routes": routes,
+                        "from_address": req.from_address,
+                        "to_address": req.to_address,
+                        "propose_only": true,
+                    });
                     let output = serde_json::to_string(&result)
-                        .unwrap_or_else(|_| format!("{:?}", result));
-                    emit(PluginAction::Complete, PluginOutcome::Success, "route proposed");
+                        .unwrap_or_else(|_| "{\"routes\":[]}".to_string());
+                    emit(
+                        PluginAction::Complete,
+                        PluginOutcome::Success,
+                        "route proposed",
+                    );
                     Ok(ToolResult {
                         success: true,
                         output,
                         error: None,
                     })
                 }
-                Err(e) => {
-                    emit(PluginAction::Fail, PluginOutcome::Failure, &format!("route error: {e}"));
+                RouteResult::NoRoute { message } => {
+                    emit(
+                        PluginAction::Fail,
+                        PluginOutcome::Failure,
+                        &format!("no route: {message}"),
+                    );
                     Ok(ToolResult {
                         success: false,
                         output: String::new(),
-                        error: Some(e),
+                        error: Some(format!("no route: {message}")),
+                    })
+                }
+                RouteResult::Error { message } => {
+                    emit(
+                        PluginAction::Fail,
+                        PluginOutcome::Failure,
+                        &format!("route error: {message}"),
+                    );
+                    Ok(ToolResult {
+                        success: false,
+                        output: String::new(),
+                        error: Some(message),
                     })
                 }
             }
@@ -166,7 +196,6 @@ mod component {
     }
 
     fn make_client(config: &ConfigSection) -> crate::router::ArcClient {
-        use zeroclaw_solana_core::types::ConfigSection as _;
         crate::router::client_from_config(config)
     }
 
