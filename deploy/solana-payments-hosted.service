@@ -1,0 +1,20 @@
+[Unit]
+Description=Solana payments hosted backend (devnet USDC invoices)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=solanapay
+Group=solanapay
+EnvironmentFile=/opt/solana-payments/env.backend
+ExecStart=/opt/solana-payments/solana-payments-hosted serve
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

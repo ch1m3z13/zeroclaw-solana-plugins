@@ -1,0 +1,10 @@
+# Release Dockerfile for solana-payments-hosted
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y libssl3 ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY target/release/solana-payments-hosted /app/solana-payments-hosted
+RUN chmod +x /app/solana-payments-hosted
+# Appwrite functions expect an entrypoint that handles the execution.
+# Since this is a long-running server, we will run it as a sidecar or 
+# adapted function. For a direct 'deploy', we use the binary as the entry.
+ENTRYPOINT ["/app/solana-payments-hosted", "serve"]

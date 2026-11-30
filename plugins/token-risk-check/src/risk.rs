@@ -30,7 +30,12 @@ pub fn check_token_risk(
         .map_err(|e| format!("failed to decode mint: {e}"))?;
 
     // 3. Decode Token-2022 extensions
-    let extensions = mint::decode_extensions(&account.data).unwrap_or_default();
+    //
+    // Propagate parse failures instead of `unwrap_or_default()`: an
+    // unparseable mint would otherwise look like "no extensions", which drops
+    // every hard-red signal and fails the gate open.
+    let extensions = mint::decode_extensions(&account.data)
+        .map_err(|e| format!("failed to decode mint extensions: {e}"))?;
 
     // 4. Fetch largest holders
     let largest_accounts = rpc

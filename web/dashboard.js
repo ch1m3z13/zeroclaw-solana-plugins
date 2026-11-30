@@ -1,0 +1,257 @@
+// Merchant dashboard: left = merchant list + create; right = status, wallet proof.
+(function () {
+  'use strict';
+  const APP = (window.APP = window.APP || {});
+  const U = APP.util;
+  const api = APP.api;
+  const wallet = APP.wallet;
+  const D = (APP.dash = APP.dash || {});
+
+  D.state = { merchants: [], selectedId: null, merchant: null, phantom: null };
+
+  function viewDashboard(root) {
+    root.appendChild(APP.topbar('merchant'));
+    const wrap = U.el('div', { class: 'wrap' });
+    const grid = U.el('div', { class: 'grid' });
+    const left = U.el('div', {});
+    const right = U.el('div', {});
+    grid.appendChild(left);
+    grid.appendChild(right);
+    wrap.appendChild(grid);
+    root.appendChild(wrap);
+    D.right = right;
+    renderLeft(left);
+    loadMerchants();
+  }
+
+  // ---- Left: merchants ----
+  function renderLeft(host) {
+    U.clear(host);
+    const nameInput = U.el('input', { placeholder: 'Merchant name (≤120 chars)', 'data-name': 'newname' });
+    const createBtn = U.el('button', { class: 'btn primary block', text: 'Create merchant' });
+    createBtn.addEventListener('click', async () => {
+      const name = nameInput.value.trim();
+      if (!name) { U.toast('Enter a merchant name.', 'err'); return; }
+      createBtn.disabled = true;
+      try {
+        const data = await api.call('/v1/merchants', { method: 'POST', body: { name } });
+        nameInput.value = '';
+        U.toast('Merchant created (draft).', 'ok');
+        await loadMerchants();
+        D.selectMerchant(data.merchant.id);
+      } catch (e) { U.toast(e.message, 'err'); }
+      createBtn.disabled = false;
+    });
+
+    const card = U.el('div', { class: 'card' },
+      U.el('h2', {}, U.el('span', { class: 'hicon' }, '🏪'), 'Merchants'),
+      U.el('p', { class: 'sub', text: 'Each merchant is a separate tenant with its own wallets, keys, and invoices.' }),
+      nameInput, createBtn,
+    );
+    const listHost = U.el('div', { class: 'list-host', style: 'margin-top:16px' });
+    card.appendChild(listHost);
+    host.appendChild(card);
+    D.leftList = listHost;
+    renderLeftList();
+  }
+
+  function renderLeftList() {
+    if (!D.leftList) return;
+    U.clear(D.leftList);
+    if (!D.state.merchants.length) {
+      D.leftList.appendChild(U.el('div', { class: 'muted small' }, 'No merchants yet. Create one to begin.'));
+      return;
+    }
+    const ul = U.el('ul', { class: 'list' });
+    for (const mm of D.state.merchants) {
+      const m = mm.merchant || mm;
+      const active = m.id === D.state.selectedId;
+      const li = U.el('li', {
+        class: 'mrow',
+        style: 'cursor:pointer;' + (active ? 'background:rgba(13,148,136,0.08);border-radius:10px;' : ''),
+        onclick: () => D.selectMerchant(m.id),
+      },
+        U.el('div', { class: 'grow' },
+          U.el('strong', { text: m.name }),
+          U.el('div', { class: 'muted small' }, (mm.role || '') + ' · ' + (m.status || '')),
+        ),
+        U.el('span', { class: 'status ' + (m.status || 'draft') }, m.status || ''),
+      );
+      ul.appendChild(li);
+    }
+    D.leftList.appendChild(ul);
+  }
+
+  async function loadMerchants() {
+    try {
+      const data = await api.call('/v1/merchants');
+      D.state.merchants = data.data || [];
+      renderLeftList();
+      const sel = D.state.selectedId;
+      if (!sel && D.state.merchants.length) {
+        D.selectMerchant(D.state.merchants[0].merchant.id);
+      } else if (sel) {
+        renderRight();
+      }
+    } catch (e) {
+      if (e.unauthorized) { APP.auth.logout(); return; }
+      U.toast(e.message, 'err');
+    }
+  }
+
+  async function selectMerchant(id) {
+    D.state.selectedId = id;
+    renderLeftList();
+    renderRight();
+  }
+
+  function renderRight() {
+    const host = D.right;
+    if (!host) return;
+    U.clear(host);
+    const entry = D.state.merchants.find((mm) => (mm.merchant || mm).id === D.state.selectedId);
+    if (!entry) {
+      host.appendChild(U.el('div', { class: 'card' }, U.el('p', { class: 'muted' }, 'Select a merchant.')));
+      return;
+    }
+    const m = entry.merchant || entry;
+    D.state.merchant = m;
+    D.state.role = entry.role;
+
+    const status = U.el('div', {});
+    statusSection(status, m);
+    const wallets = U.el('div', {});
+    walletSection(wallets, m);
+    const keys = U.el('div', {});
+    if (D.keysSection) D.keysSection(keys, m);
+    const invoices = U.el('div', {});
+    if (D.invoicesSection) D.invoicesSection(invoices, m);
+
+    host.appendChild(status);
+    host.appendChild(wallets);
+    host.appendChild(keys);
+    host.appendChild(invoices);
+  }
+
+  // ---- Status / approval ----
+  function statusSection(host, m) {
+    const role = D.state.role || '';
+    const isOwner = role === 'owner';
+    const card = U.el('div', { class: 'card' },
+      U.el('h2', {}, U.el('span', { class: 'hicon' }, '📋'), U.el('span', { text: m.name }),
+        U.el('span', { class: 'status ' + m.status, style: 'margin-left:8px' }, m.status)),
+      U.el('p', { class: 'sub' }, 'Your role: ' + (role || 'member') + ' · mainnet_payments_enabled: false (hardcoded)'),
+    );
+    const meta = U.el('div', {});
+    meta.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Merchant ID'), U.el('span', { class: 'v' }, m.id)));
+    meta.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Created'), U.el('span', { class: 'v' }, U.fmtDate(m.created_at))));
+    if (m.requested_at) meta.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Review requested'), U.el('span', { class: 'v' }, U.fmtDate(m.requested_at))));
+    if (m.review_note) meta.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Review note'), U.el('span', { class: 'v' }, m.review_note)));
+    card.appendChild(meta);
+
+    if (isOwner && (m.status === 'draft' || m.status === 'rejected')) {
+      const btn = U.el('button', { class: 'btn primary', style: 'margin-top:12px', text: 'Request approval' });
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const data = await api.call('/v1/merchants/' + m.id + '/approval', { method: 'POST' });
+          D.state.merchant = data.merchant;
+          U.toast('Submitted for operator review.', 'ok');
+          refreshAll();
+        } catch (e) { U.toast(e.message, 'err'); btn.disabled = false; }
+      });
+      card.appendChild(btn);
+    } else if (m.status === 'pending') {
+      card.appendChild(U.el('div', { class: 'callout info', style: 'margin-top:12px' }, 'Awaiting independent operator review.'));
+    }
+    host.appendChild(card);
+  }
+
+  // ---- Wallet proof ----
+  function walletSection(host, m) {
+    const isOwner = (D.state.role || '') === 'owner';
+    const card = U.el('div', { class: 'card' },
+      U.el('h2', {}, U.el('span', { class: 'hicon' }, '🔐'), 'Receiving wallet (devnet)'),
+      U.el('p', { class: 'sub' }, 'Prove control of a devnet Solana address by signing a challenge with Phantom. This sets the default receiving wallet for new invoices. No keys are ever sent to the server.'),
+    );
+    const phantomBtn = U.el('button', { class: 'btn indigo', text: 'Connect Phantom' });
+    const addrBox = U.el('div', { class: 'mono-sm', style: 'margin:10px 0;word-break:break-all' }, D.state.phantom ? 'Connected: ' + D.state.phantom : 'Not connected.');
+    const walletsHost = U.el('div', {});
+    const actionHost = U.el('div', {});
+    card.appendChild(phantomBtn);
+    card.appendChild(addrBox);
+    card.appendChild(U.el('div', { class: 'divider' }));
+    card.appendChild(U.el('div', { class: 'muted small', style: 'margin-bottom:8px' }, 'Verified wallets:'));
+    card.appendChild(walletsHost);
+    card.appendChild(actionHost);
+    host.appendChild(card);
+
+    phantomBtn.addEventListener('click', async () => {
+      try {
+        const addr = await wallet.connect();
+        D.state.phantom = addr;
+        addrBox.textContent = 'Connected: ' + addr;
+        U.toast('Phantom connected.', 'ok');
+      } catch (e) { U.toast(e.message, 'err'); }
+    });
+
+    async function loadWallets() {
+      U.clear(walletsHost);
+      if (!isOwner && (D.state.role || '') === 'viewer') { /* viewers can read */ }
+      try {
+        const data = await api.call('/v1/merchants/' + m.id + '/wallets');
+        const list = data.data || [];
+        if (!list.length) { walletsHost.appendChild(U.el('div', { class: 'muted small' }, 'None verified yet.')); return; }
+        const ul = U.el('ul', { class: 'list' });
+        for (const w of list) {
+          ul.appendChild(U.el('li', { class: 'mrow' },
+            U.el('div', { class: 'grow mono-sm' }, w.address),
+            w.is_default ? U.el('span', { class: 'badge ok' }, 'default') : null,
+            U.el('span', { class: 'muted small' }, U.fmtDate(w.verified_at)),
+          ));
+        }
+        walletsHost.appendChild(ul);
+      } catch (e) { walletsHost.appendChild(U.el('div', { class: 'muted small' }, 'Could not list wallets: ' + e.message)); }
+    }
+
+    function renderVerifyAction() {
+      U.clear(actionHost);
+      if (!isOwner) {
+        if ((D.state.role || '') !== 'viewer') actionHost.appendChild(U.el('div', { class: 'hint' }, 'Only the merchant owner can verify wallets.'));
+        return;
+      }
+      if (m.status === 'suspended') { actionHost.appendChild(U.el('div', { class: 'hint' }, 'Merchant is suspended — wallet verification is disabled.')); return; }
+      const btn = U.el('button', { class: 'btn primary', text: 'Verify connected wallet' });
+      btn.addEventListener('click', async () => {
+        if (!D.state.phantom) { U.toast('Connect Phantom first.', 'err'); return; }
+        btn.disabled = true;
+        const orig = btn.textContent;
+        try {
+          btn.textContent = '1/3 Creating challenge…';
+          const ch = await api.call('/v1/merchants/' + m.id + '/wallet-challenges', { method: 'POST', body: { address: D.state.phantom } });
+          const challenge = ch.challenge;
+          btn.textContent = '2/3 Signing with Phantom…';
+          const signature = await wallet.signMessage(challenge.message);
+          btn.textContent = '3/3 Verifying…';
+          await api.call('/v1/merchants/' + m.id + '/wallet-challenges/' + challenge.id + '/verify', { method: 'POST', body: { signature } });
+          U.toast('Default receiving wallet verified.', 'ok');
+          loadWallets();
+        } catch (e) { U.toast(e.message, 'err'); }
+        btn.disabled = false;
+        btn.textContent = orig;
+      });
+      actionHost.appendChild(btn);
+    }
+
+    loadWallets();
+    renderVerifyAction();
+  }
+
+  function refreshAll() { loadMerchants(); }
+
+  D.viewDashboard = viewDashboard;
+  D.selectMerchant = selectMerchant;
+  D.loadMerchants = loadMerchants;
+  D.refreshAll = refreshAll;
+  D.renderRight = renderRight;
+})();

@@ -1,0 +1,32 @@
+# Caddyfile for the Catalyst AppSail container.
+# Catalyst terminates TLS at the edge and forwards plain HTTP to :8080.
+# Single-origin routing (mirrors deploy/Caddyfile):
+#   /v1/*, /health/*  -> Rust backend  (127.0.0.1:9080)
+#   /oidc/*           -> dev OIDC IdP  (127.0.0.1:9081)
+#   everything else   -> static SPA    (/app/web)
+#
+# Catalyst containers cannot resolve "localhost" (their resolver has no
+# /etc/hosts entry), and Caddy's default admin endpoint is localhost:2019,
+# which crashes Caddy at startup. Disable it — we never use the admin API.
+# (global options must be in their own block — a bare top-level directive
+# breaks parsing of the site address that follows)
+{
+	admin off
+}
+
+:8080 {
+	handle /v1/* {
+		reverse_proxy 127.0.0.1:9080
+	}
+	handle /health/* {
+		reverse_proxy 127.0.0.1:9080
+	}
+	handle /oidc/* {
+		reverse_proxy 127.0.0.1:9081
+	}
+	handle {
+		root * /app/web
+		try_files {path} /index.html
+		file_server
+	}
+}

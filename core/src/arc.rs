@@ -320,8 +320,19 @@ impl ArcClient {
                         decimals: 0,
                         is_initialized: acct.owner == "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
                     });
-                let extensions = crate::mint::decode_extensions(&acct.data)
-                    .unwrap_or_default();
+                let extensions = match crate::mint::decode_extensions(&acct.data) {
+                    Ok(extensions) => extensions,
+                    // Fail closed: an unparseable extension region must not
+                    // look like "no extensions", or a hostile mint would score
+                    // green simply by being malformed.
+                    Err(error) => {
+                        return RiskAssessment {
+                            risk: RiskScore::Red,
+                            reasons: vec![format!("Unreadable mint extensions: {error}")],
+                            mint: req.quote.input_mint.clone(),
+                        }
+                    }
+                };
                 let largest = self
                     .rpc
                     .get_token_largest_accounts(&req.quote.input_mint)

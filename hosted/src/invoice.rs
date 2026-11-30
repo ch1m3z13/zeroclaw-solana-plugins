@@ -18,7 +18,7 @@ use crate::{
 };
 
 const NETWORK: &str = "devnet";
-const MINT: &str = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+const MINT: &str = zeroclaw_solana_core::risk::DEVNET_USDC_MINT;
 const WARNING: &str = "DEVNET TEST ONLY: manually switch your wallet to devnet. Tokens have no financial value. Settlement verification is available but requires a running finalization worker and trusted devnet RPC; the capability flag is not proof of payment.";
 
 // Never derive Debug: the API-key variant contains credentials.
@@ -419,9 +419,10 @@ fn validate_idempotency_key(key: &str) -> Result<(), ApiError> {
 }
 
 fn policy_snapshot(wallet_id: Uuid, verified_at: DateTime<Utc>) -> Value {
+    let allowed = zeroclaw_solana_core::risk::accept_hosted_devnet_mint(MINT);
     json!({
         "version": "devnet-usdc-v2",
-        "decision": "allow",
+        "decision": if allowed { "allow" } else { "deny" },
         "network": NETWORK, "mint": MINT, "decimals": USDC_DECIMALS,
         "evidence": {
             "wallet_id": wallet_id,
@@ -430,7 +431,7 @@ fn policy_snapshot(wallet_id: Uuid, verified_at: DateTime<Utc>) -> Value {
             "settlement_verification": "Expected RPC verification by a separate finalization worker; payment requires persisted finalized evidence."
         },
         "limitations": [
-            "Live token risk is not assessed.",
+            "Mint decision is core::risk::accept_hosted_devnet_mint. Live mint account scoring is not run at invoice creation.",
             "Settlement verification requires a running worker and trusted devnet RPC.",
             "Partial payments are not aggregated."
         ],
@@ -465,7 +466,13 @@ fn parse_checkout_token(token: &str) -> Option<Uuid> {
 }
 
 fn solana_pay_uri(recipient: &str, amount: ExactAmount, reference: &str) -> String {
-    format!("solana:{recipient}?amount={amount}&spl-token={MINT}&reference={reference}")
+    zeroclaw_solana_core::pay::transfer_request_url(
+        recipient,
+        &amount.to_decimal_string(),
+        MINT,
+        None,
+        Some(reference),
+    )
 }
 
 impl InvoiceRecord {
@@ -722,7 +729,7 @@ mod tests {
         assert_eq!(
             policy["limitations"],
             json!([
-                "Live token risk is not assessed.",
+                "Mint decision is core::risk::accept_hosted_devnet_mint. Live mint account scoring is not run at invoice creation.",
                 "Settlement verification requires a running worker and trusted devnet RPC.",
                 "Partial payments are not aggregated."
             ])

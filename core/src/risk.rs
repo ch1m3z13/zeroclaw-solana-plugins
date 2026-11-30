@@ -7,6 +7,15 @@ pub const DEFAULT_TRUSTED_ISSUERS: &[&str] = &[
     "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
 ];
 
+/// Circle devnet USDC. Hosted invoices accept this mint and no other.
+pub const DEVNET_USDC_MINT: &str = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+
+/// Hosted devnet invoice policy. This is an explicit mint exception, not a
+/// live `assess_risk` result and not a mainnet approval.
+pub fn accept_hosted_devnet_mint(mint: &str) -> bool {
+    mint == DEVNET_USDC_MINT
+}
+
 /// Configuration for risk thresholds.
 pub struct RiskConfig {
     pub max_holders_pct: f64,
@@ -135,10 +144,16 @@ pub fn assess_risk(
             }
             Extension::TransferHook { program_id } => {
                 score = score.max(RiskScore::Amber);
-                reasons.push(format!(
-                    "Transfer hook present ({}) — external program executes on every transfer",
-                    &program_id[..8.min(program_id.len())]
-                ));
+                match program_id {
+                    Some(program_id) => reasons.push(format!(
+                        "Transfer hook present ({}) — external program executes on every transfer",
+                        &program_id[..8.min(program_id.len())]
+                    )),
+                    None => reasons.push(
+                        "Transfer hook extension present but no program set — the authority can enable one later"
+                            .to_string(),
+                    ),
+                }
             }
             Extension::NonTransferable => {
                 score = RiskScore::Red;
@@ -333,7 +348,7 @@ mod tests {
     #[test]
     fn amber_on_transfer_hook() {
         let ext = Extension::TransferHook {
-            program_id: "hook11111111111111111111111111111111".into(),
+            program_id: Some("hook11111111111111111111111111111111".into()),
         };
         let lp = LpInfo {
             tvl_usd: 50_000.0,

@@ -115,7 +115,7 @@ fn moderate_transfer_fee_is_amber() {
 #[test]
 fn transfer_hook_is_amber() {
     let ext = Extension::TransferHook {
-        program_id: "hook11111111111111111111111111111111".into(),
+        program_id: Some("hook11111111111111111111111111111111".into()),
     };
     let lp = zeroclaw_solana_core::types::LpInfo {
         tvl_usd: 50_000.0,

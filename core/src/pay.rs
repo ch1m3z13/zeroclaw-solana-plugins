@@ -22,24 +22,19 @@ pub fn build_pay_url(req: &PayRequest) -> Result<PayResult, String> {
         return Err(format!("invalid mint address: {}", req.mint));
     }
 
-    // Build URL
-    let mut url = format!("solana:{}?amount={}", req.recipient, req.amount);
-    url.push_str(&format!("&spl-token={}", req.mint));
-
-    if let Some(memo) = &req.memo {
-        if !memo.is_empty() {
-            url.push_str(&format!("&memo={}", url_encode(memo)));
-        }
-    }
-
     if let Some(reference) = &req.reference {
-        if !reference.is_empty() {
-            if !crate::accounts::is_valid_pubkey(reference) {
-                return Err(format!("invalid reference address: {}", reference));
-            }
-            url.push_str(&format!("&reference={}", reference));
+        if !reference.is_empty() && !crate::accounts::is_valid_pubkey(reference) {
+            return Err(format!("invalid reference address: {}", reference));
         }
     }
+
+    let url = transfer_request_url(
+        &req.recipient,
+        &req.amount.to_string(),
+        &req.mint,
+        req.memo.as_deref(),
+        req.reference.as_deref(),
+    );
 
     // Build human-readable summary
     let memo_display = req.memo.as_deref().unwrap_or("no memo");
@@ -56,6 +51,27 @@ pub fn build_pay_url(req: &PayRequest) -> Result<PayResult, String> {
         risk: "pending".to_string(), // caller fills in after risk check
         qr_ready: true,
     })
+}
+
+/// Solana Pay transfer-request URL. Amount is an already-canonical decimal string.
+/// Empty memo and reference query parameters are omitted. Callers validate pubkeys.
+pub fn transfer_request_url(
+    recipient: &str,
+    amount: &str,
+    mint: &str,
+    memo: Option<&str>,
+    reference: Option<&str>,
+) -> String {
+    let mut url = format!("solana:{recipient}?amount={amount}&spl-token={mint}");
+    if let Some(memo) = memo.filter(|memo| !memo.is_empty()) {
+        url.push_str("&memo=");
+        url.push_str(&url_encode(memo));
+    }
+    if let Some(reference) = reference.filter(|reference| !reference.is_empty()) {
+        url.push_str("&reference=");
+        url.push_str(reference);
+    }
+    url
 }
 
 /// URL-encode a string (RFC 3986).

@@ -16,8 +16,11 @@ pub enum Extension {
         fee_basis_points: u16,
         max_fee: u64,
     },
+    /// `program_id` is `None` when Token-2022 has the extension but no hook
+    /// program configured yet — the authority can still enable one later, so
+    /// this is still a finding.
     TransferHook {
-        program_id: String,
+        program_id: Option<String>,
     },
     PermanentDelegate {
         delegate: String,
