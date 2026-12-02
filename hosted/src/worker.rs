@@ -1,11 +1,12 @@
 //! One bounded discovery page per lease. Progress is committed only after every
 //! transaction in the page is resolved; observations are independently idempotent.
 use crate::{
-    chain::{RpcError, SignatureInfo, SolanaRpc, DEVNET_GENESIS_HASH, PAGE_SIZE},
+    chain::{RpcError, SignatureInfo, SolanaRpc, PAGE_SIZE},
     error::ApiError,
     reconciliation_store::{ReconciliationJob, ReconciliationStore},
     verification::{verify_transfer, VerifyError},
 };
+use zeroclaw_solana_core::network::SolanaNetwork;
 
 #[derive(Debug)]
 pub enum WorkerError {
@@ -22,15 +23,20 @@ impl From<ApiError> for WorkerError {
 pub struct Reconciler<R> {
     store: ReconciliationStore,
     rpc: R,
+    network: SolanaNetwork,
 }
 
 impl<R: SolanaRpc> Reconciler<R> {
-    pub fn new(store: ReconciliationStore, rpc: R) -> Self {
-        Self { store, rpc }
+    pub fn new(store: ReconciliationStore, rpc: R, network: SolanaNetwork) -> Self {
+        Self {
+            store,
+            rpc,
+            network,
+        }
     }
 
     pub async fn check_network(&self) -> Result<(), RpcError> {
-        if self.rpc.genesis_hash().await? != DEVNET_GENESIS_HASH {
+        if self.rpc.genesis_hash().await? != self.network.genesis_hash() {
             return Err(RpcError::WrongNetwork);
         }
         Ok(())
@@ -41,6 +47,10 @@ impl<R: SolanaRpc> Reconciler<R> {
         let Some(job) = self.store.claim().await? else {
             return Ok(false);
         };
+        if job.expected.network != self.network {
+            self.store.retry(&job, "wrong_network").await?;
+            return Err(WorkerError::Network(RpcError::WrongNetwork));
+        }
         if let Err(error) = self.check_network().await {
             self.store
                 .retry(
@@ -171,6 +181,7 @@ mod tests {
             expected: ExpectedPayment {
                 reference: String::new(),
                 recipient: String::new(),
+                network: SolanaNetwork::Devnet,
                 mint: String::new(),
                 amount: 1,
                 decimals: 6,

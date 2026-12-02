@@ -5,7 +5,7 @@ use std::future::Future;
 use reqwest::{redirect::Policy, Client, Url};
 use serde_json::{json, Value};
 
-pub const DEVNET_GENESIS_HASH: &str = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+pub const DEVNET_GENESIS_HASH: &str = zeroclaw_solana_core::network::DEVNET_GENESIS_HASH;
 pub const PAGE_SIZE: usize = 50;
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 

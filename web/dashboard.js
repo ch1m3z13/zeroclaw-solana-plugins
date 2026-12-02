@@ -5,6 +5,7 @@
   const U = APP.util;
   const api = APP.api;
   const wallet = APP.wallet;
+  const cfg = window.APP_CONFIG;
   const D = (APP.dash = APP.dash || {});
 
   D.state = { merchants: [], selectedId: null, merchant: null, phantom: null };
@@ -138,11 +139,12 @@
   // ---- Status / approval ----
   function statusSection(host, m) {
     const role = D.state.role || '';
+    const network = APP.networkInfo?.network || cfg.network;
     const isOwner = role === 'owner';
     const card = U.el('div', { class: 'card' },
       U.el('h2', {}, U.el('span', { class: 'hicon' }, '📋'), U.el('span', { text: m.name }),
         U.el('span', { class: 'status ' + m.status, style: 'margin-left:8px' }, m.status)),
-      U.el('p', { class: 'sub' }, 'Your role: ' + (role || 'member') + ' · mainnet_payments_enabled: false (hardcoded)'),
+      U.el('p', { class: 'sub' }, 'Your role: ' + (role || 'member') + ' · Network: ' + network),
     );
     const meta = U.el('div', {});
     meta.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Merchant ID'), U.el('span', { class: 'v' }, m.id)));
@@ -172,9 +174,11 @@
   // ---- Wallet proof ----
   function walletSection(host, m) {
     const isOwner = (D.state.role || '') === 'owner';
+    const network = APP.networkInfo?.network || cfg.network;
+    const networkLabel = network === 'devnet' ? 'devnet' : 'mainnet';
     const card = U.el('div', { class: 'card' },
-      U.el('h2', {}, U.el('span', { class: 'hicon' }, '🔐'), 'Receiving wallet (devnet)'),
-      U.el('p', { class: 'sub' }, 'Prove control of a devnet Solana address by signing a challenge with Phantom. This sets the default receiving wallet for new invoices. No keys are ever sent to the server.'),
+      U.el('h2', {}, U.el('span', { class: 'hicon' }, '🔐'), 'Receiving wallet (' + networkLabel + ')'),
+      U.el('p', { class: 'sub' }, 'Prove control of a ' + networkLabel + ' Solana address by signing a challenge with Phantom. This sets the default receiving wallet for new invoices. No keys are ever sent to the server.'),
     );
     const phantomBtn = U.el('button', { class: 'btn indigo', text: 'Connect Phantom' });
     const addrBox = U.el('div', { class: 'mono-sm', style: 'margin:10px 0;word-break:break-all' }, D.state.phantom ? 'Connected: ' + D.state.phantom : 'Not connected.');

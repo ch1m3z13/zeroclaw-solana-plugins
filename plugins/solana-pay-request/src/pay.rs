@@ -13,10 +13,7 @@ use zeroclaw_solana_core::{
 /// 3. If risk = red, or scoring fails, return an error.
 /// 4. If risk = amber, include a warning; green proceeds.
 /// 5. Build and return the solana: URL.
-pub fn generate_pay_request(
-    req: &PayRequest,
-    config: &ConfigSection,
-) -> Result<PayResult, String> {
+pub fn generate_pay_request(req: &PayRequest, config: &ConfigSection) -> Result<PayResult, String> {
     // 1. Check allowed_mints if configured.
     if let Some(allowed) = config.get("allowed_mints") {
         if !allowed.is_empty() {
@@ -71,7 +68,11 @@ pub fn generate_pay_request(
     if !risk_warning.is_empty() {
         result.summary.push_str(&risk_warning);
     } else {
-        result.summary = format!("Risk check: {}. {}", risk_level.to_uppercase(), result.summary);
+        result.summary = format!(
+            "Risk check: {}. {}",
+            risk_level.to_uppercase(),
+            result.summary
+        );
     }
 
     Ok(result)
@@ -79,8 +80,8 @@ pub fn generate_pay_request(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use super::*;
+    use std::collections::HashMap;
 
     fn valid_recipient() -> String {
         "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU".into()

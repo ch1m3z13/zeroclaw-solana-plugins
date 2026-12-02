@@ -55,7 +55,15 @@
     }
     window.addEventListener('hashchange', route);
     if (!location.hash) location.replace(hasAuthHash());
-    route();
+    APP.api.call('/health/ready')
+      .then((networkInfo) => {
+        APP.networkInfo = networkInfo;
+        route();
+      })
+      .catch(() => {
+        APP.networkInfo = null;
+        route();
+      });
   }
 
   function hasAuthHash() {

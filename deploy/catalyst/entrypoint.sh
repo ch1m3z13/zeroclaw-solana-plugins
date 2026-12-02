@@ -22,6 +22,7 @@ IDP_PID=$!
 WORKER_PID=""
 if [ -n "${WORKER_DATABASE_URL:-}" ]; then
   DATABASE_URL="$WORKER_DATABASE_URL" \
+  SOLANA_NETWORK="${SOLANA_NETWORK:-devnet}" \
   SOLANA_RPC_URL="${SOLANA_RPC_URL:-https://api.devnet.solana.com}" \
   WORKER_POLL_MS="${WORKER_POLL_MS:-1000}" \
   /app/solana-payments-hosted worker &

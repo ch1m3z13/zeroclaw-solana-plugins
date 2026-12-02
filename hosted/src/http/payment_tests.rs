@@ -105,7 +105,8 @@ async fn signed_wallet_to_invoice_checkout_preserves_terms_and_enforces_scopes(p
     let app = router(AppState {
         store: Store::new(pool),
         auth: crate::auth::tests::authenticator(),
-        payment_origin: "https://pay.example".into(),
+        frontend_origin: "https://pay.example".into(),
+        network: SolanaNetwork::Devnet,
     });
     let owner = crate::auth::tests::sign(&crate::auth::tests::claims());
     let (status, body) = call(
@@ -218,7 +219,7 @@ async fn signed_wallet_to_invoice_checkout_preserves_terms_and_enforces_scopes(p
     .await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(created["idempotent_replay"], false);
-    assert_eq!(created["mainnet_payments_enabled"], false);
+    assert_eq!(created["network"], "devnet");
     let invoice = &created["invoice"];
     assert_eq!(invoice["recipient"], wallet["address"]);
     assert_eq!(invoice["amount_base_units"], "25500000");
@@ -231,8 +232,16 @@ async fn signed_wallet_to_invoice_checkout_preserves_terms_and_enforces_scopes(p
     assert_eq!(invoice["status"], "pending");
     let id = invoice["id"].as_str().unwrap();
     let url = invoice["checkout_url"].as_str().unwrap();
-    let checkout_path = url.strip_prefix("https://pay.example").unwrap();
-    let (status, public) = call(&app, "GET", checkout_path, None, None, None).await;
+    let token = url.split("/#/checkout/").nth(1).unwrap();
+    let (status, public) = call(
+        &app,
+        "GET",
+        &format!("/v1/checkout/{token}"),
+        None,
+        None,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let checkout = &public["checkout"];
     assert_eq!(checkout["merchant_name"], "HTTP devnet shop");

@@ -289,7 +289,8 @@ pub(crate) mod tests {
     fn config() -> Config {
         Config {
             database_url: "unused-in-auth-tests".into(),
-            payment_origin: "https://pay.example".into(),
+            frontend_origin: "https://pay.example".into(),
+            network: zeroclaw_solana_core::network::SolanaNetwork::Devnet,
             bind: "127.0.0.1:8080".parse().unwrap(),
             oidc_issuer: "https://issuer.example/".into(),
             oidc_audience: "hosted-api".into(),

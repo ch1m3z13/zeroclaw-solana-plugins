@@ -10,7 +10,7 @@
     const isOwner = (D.state.role || '') === 'owner';
     const card = U.el('div', { class: 'card' },
       U.el('h2', {}, U.el('span', { class: 'hicon' }, '🔑'), 'API keys'),
-      U.el('p', { class: 'sub' }, 'Merchant-bound keys for programmatic invoice access. <code>read</code> = read merchant + invoices; <code>write</code> = read + create invoices. Keys never enable payments or mainnet.'),
+      U.el('p', { class: 'sub' }, 'Merchant-bound keys for programmatic invoice access. <code>read</code> = read merchant + invoices; <code>write</code> = read + create invoices. Keys cannot sign transactions or change the configured network.'),
     );
     host.appendChild(card);
 

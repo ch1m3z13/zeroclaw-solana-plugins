@@ -6,18 +6,25 @@
   const cfg = window.APP_CONFIG;
   const api = APP.api;
 
+  function networkLabel(network) {
+    return network === 'devnet' ? 'Solana devnet' : network === 'mainnet-beta' ? 'Solana mainnet' : 'Solana';
+  }
+
   function statusClass(status) {
     return status === 'pending' ? 'pending-pay' : status;
   }
 
   function topbar(active) {
     const sub = APP.auth.getSub();
+    const network = APP.networkInfo?.network || cfg.network;
     const opLink = APP.auth.isOperator()
       ? U.el('a', { href: '#/operator', class: 'btn sm ghost', text: 'Operator console' })
       : null;
     return U.el('header', { class: 'topbar' },
       U.el('div', { class: 'brand' }, U.el('span', { class: 'mark' }, '◈'), 'Solana Payments'),
-      U.el('span', { class: 'badge devnet' }, 'DEVNET · test only'),
+      U.el('span', {
+        class: 'badge ' + (network === 'devnet' ? 'devnet' : 'mainnet'),
+      }, network === 'devnet' ? 'DEVNET · test only' : 'MAINNET · real funds'),
       U.el('div', { class: 'spacer' }),
       opLink,
       sub ? U.el('span', { class: 'muted small' }, sub) : null,
@@ -32,13 +39,14 @@
         U.el('div', { class: 'auth-hero' },
           U.el('div', { class: 'mark' }, '◈'),
           U.el('h1', { text: 'Solana Payments' }),
-          U.el('p', { text: 'Non-custodial devnet USDC invoicing. The agent proposes; a wallet disposes.' }),
+          U.el('p', { text: 'Non-custodial USDC invoicing. Verify every payment in your wallet before approving.' }),
         ),
-        U.el('div', { class: 'callout warn' },
-          'Devnet test deployment only. Tokens are test USDC with no financial value. Mainnet is disabled; the hosted reconciliation worker must be running for an invoice to reach paid.'),
+        U.el('div', { class: 'callout warn' }, cfg.network === 'devnet'
+          ? 'Devnet test deployment only. Tokens have no financial value. The separate reconciliation worker updates invoice status from finalized transactions.'
+          : 'Mainnet uses real USDC with financial value. Carefully verify the amount, recipient, and network in your wallet. Invoice status is updated by the separate reconciliation worker.'),
         U.el('button', { class: 'btn primary block', onclick: APP.auth.startLogin, text: 'Sign in to continue' }),
         U.el('p', { class: 'hint', style: 'margin-top:14px' },
-          'You will be asked to pick a demo identity (Owner or Operator). This is a self-contained demo sign-in for the test network.'),
+          'Sign-in is provided by this deployment’s configured identity provider.'),
       ),
     );
   }
@@ -53,7 +61,7 @@
     } else fallback();
     function fallback() {
       U.clear(container);
-      container.appendChild(U.el('div', { class: 'qr-fallback' }, 'QR unavailable — copy the solana: URL below and open it in a wallet on devnet.'));
+      container.appendChild(U.el('div', { class: 'qr-fallback' }, 'QR unavailable — copy the solana: URL below and open it in a wallet on ' + networkLabel(cfg.network) + '.'));
     }
   }
 
@@ -62,7 +70,9 @@
     const card = U.el('div', { class: 'card checkout-card' });
     root.appendChild(card);
 
-    const warn = U.el('div', { class: 'callout warn', style: 'text-align:left' }, 'DEVNET TEST ONLY — manually switch your wallet to devnet. These tokens have no financial value. This status is updated by the hosted settlement worker from finalized devnet transactions.');
+    const warn = U.el('div', { class: 'callout warn', style: 'text-align:left' }, cfg.network === 'devnet'
+      ? 'DEVNET TEST ONLY — manually switch your wallet to devnet. These tokens have no financial value.'
+      : 'MAINNET — this invoice uses real USDC with financial value. Verify the amount, recipient, and network in your wallet before approving.');
     card.appendChild(warn);
 
     const amountEl = U.el('div', { class: 'checkout-amount' }, U.el('span', { class: 'cur' }, 'USDC'), '…');
@@ -73,7 +83,7 @@
     const recipientEl = U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Recipient'), U.el('span', { class: 'v' }, '…'));
     const refEl = U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Reference'), U.el('span', { class: 'v' }, '…'));
     const meta = U.el('div', { class: 'pay-meta' },
-      U.el('div', {}, U.el('div', { class: 'k muted' }, 'Network'), U.el('div', {}, 'devnet')),
+      U.el('div', {}, U.el('div', { class: 'k muted' }, 'Network'), U.el('div', { 'data-network': 'network' }, networkLabel(cfg.network))),
       U.el('div', {}, U.el('div', { class: 'k muted' }, 'Asset'), U.el('div', {}, 'USDC (6 decimals)')),
     );
     const qrBox = U.el('div', { class: 'qr-box' }, U.el('div', { class: 'muted small', text: 'Loading QR…' }));
@@ -98,6 +108,7 @@
     card.appendChild(refEl);
 
     let payUrl = '';
+    let currentNetwork = cfg.network;
     let pollTimer = null;
 
     async function load() {
@@ -105,6 +116,8 @@
       try {
         const data = await api.call('/v1/checkout/' + encodeURIComponent(token));
         const c = data.checkout;
+        const network = c.network || data.network || cfg.network;
+        currentNetwork = network;
         merchantEl.textContent = c.merchant_name || 'Merchant';
         amountEl.innerHTML = '';
         amountEl.appendChild(U.el('span', { class: 'cur' }, 'USDC'));
@@ -114,7 +127,11 @@
         statusEl.className = 'status ' + statusClass(c.status);
         recipientEl.querySelector('.v').textContent = U.shortAddr(c.recipient);
         refEl.querySelector('.v').textContent = c.reference;
-        if (c.warning) warn.textContent = c.warning;
+        warn.textContent = c.warning || (c.test_mode
+          ? 'DEVNET TEST ONLY — these tokens have no financial value.'
+          : 'MAINNET — this invoice uses real USDC with financial value. Verify the amount, recipient, and network in your wallet before approving.');
+        const networkEl = card.querySelector('[data-network]');
+        if (networkEl) networkEl.textContent = networkLabel(network);
         payUrl = c.solana_pay_url || '';
         renderQr(qrBox, payUrl);
         if (payUrl) {
@@ -141,10 +158,11 @@
 
     payBtn.addEventListener('click', async () => {
       try {
-        if (!APP.wallet.hasPhantom()) { U.toast('Phantom is not installed. Scan the QR with any Solana wallet on devnet.', 'err'); return; }
+        const network = currentNetwork;
+        if (!APP.wallet.hasPhantom()) { U.toast('Phantom is not installed. Scan the QR with any Solana wallet on ' + networkLabel(network) + '.', 'err'); return; }
         const addr = await APP.wallet.connect();
         payNote.style.display = 'block';
-        payNote.textContent = 'Phantom connected' + (addr ? ' as ' + U.shortAddr(addr) : '') + '. Make sure Phantom is set to DEVNET, then scan the QR or open the copied solana: URL to pay. The hosted settlement worker, not this browser, updates the invoice after a finalized transfer.';
+        payNote.textContent = 'Phantom connected' + (addr ? ' as ' + U.shortAddr(addr) : '') + '. Confirm the wallet is set to ' + networkLabel(network) + ', then verify the amount and recipient before approving. The settlement worker, not this browser, updates invoice status after a finalized transfer.';
       } catch (e) {
         payNote.style.display = 'block';
         payNote.className = 'callout err';
@@ -168,7 +186,7 @@
     const wrap = U.el('div', { class: 'wrap' });
     const card = U.el('div', { class: 'card' },
       U.el('h2', {}, U.el('span', { class: 'hicon' }, '⚖'), 'Operator review queue'),
-      U.el('p', { class: 'sub', text: 'Independent review of pending merchants. Approval only moves onboarding state; it does not settle payments or enable mainnet.' }),
+      U.el('p', { class: 'sub', text: 'Independent review of pending merchants. Approval only changes merchant onboarding state; it does not settle payments.' }),
     );
     const listHost = U.el('div', { class: 'list-host' });
     card.appendChild(listHost);

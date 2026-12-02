@@ -48,7 +48,7 @@ fn input(amount: &str) -> InvoiceInput {
 fn capability(invoice: &Invoice) -> &str {
     invoice
         .checkout_url
-        .strip_prefix("https://pay.example/v1/checkout/")
+        .strip_prefix("https://pay.example/#/checkout/")
         .unwrap()
 }
 

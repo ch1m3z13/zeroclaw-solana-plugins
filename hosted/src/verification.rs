@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use zeroclaw_solana_core::network::SolanaNetwork;
 
 const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-const DEVNET_USDC: &str = zeroclaw_solana_core::risk::DEVNET_USDC_MINT;
 const DECIMALS: u8 = zeroclaw_solana_core::amount::USDC_DECIMALS;
 // All standard SPL Token instruction payloads fit comfortably within this bound.
 const MAX_INSTRUCTION_DATA: usize = 2048;
@@ -14,6 +14,7 @@ const MAX_INSTRUCTION_DATA: usize = 2048;
 pub struct ExpectedPayment {
     pub reference: String,
     pub recipient: String,
+    pub network: SolanaNetwork,
     pub mint: String,
     pub amount: u64,
     pub decimals: u8,
@@ -267,6 +268,7 @@ fn balances<'a>(
     meta: &'a Value,
     name: &str,
     length: usize,
+    expected_mint: &str,
 ) -> Result<BTreeMap<usize, Balance<'a>>, VerifyError> {
     let mut balances = BTreeMap::new();
     for value in array(field(meta, name)?)? {
@@ -274,14 +276,14 @@ fn balances<'a>(
         let mint = key(field(value, "mint")?)?;
         let owner = match value.get("owner") {
             Some(value) => Some(key(value)?),
-            None if mint != DEVNET_USDC => None,
+            None if mint != expected_mint => None,
             None => return Err(VerifyError::Malformed),
         };
         let program = value.get("programId").map(key).transpose()?;
         let token = field(value, "uiTokenAmount")?;
         let decimals =
             u8::try_from(uint(field(token, "decimals")?)?).map_err(|_| VerifyError::Malformed)?;
-        if mint == DEVNET_USDC && decimals != DECIMALS {
+        if mint == expected_mint && decimals != DECIMALS {
             return Err(VerifyError::Malformed);
         }
         let amount = raw_amount(field(token, "amount")?)?;
@@ -315,7 +317,7 @@ pub fn verify_transfer(
     signature: &str,
     tx: &Value,
 ) -> Result<Option<VerifiedTransfer>, VerifyError> {
-    if expected.mint != DEVNET_USDC || expected.decimals != DECIMALS {
+    if expected.mint != expected.network.usdc_mint() || expected.decimals != DECIMALS {
         return Err(VerifyError::Unsupported);
     }
     base58(&expected.reference, 32)?;
@@ -358,8 +360,8 @@ pub fn verify_transfer(
         return Ok(None);
     }
     let instructions = instructions(message, meta, keys.len())?;
-    let pre = balances(meta, "preTokenBalances", keys.len())?;
-    let post = balances(meta, "postTokenBalances", keys.len())?;
+    let pre = balances(meta, "preTokenBalances", keys.len(), &expected.mint)?;
+    let post = balances(meta, "postTokenBalances", keys.len(), &expected.mint)?;
     // Metadata from another token implementation cannot establish USDC ownership.
     if pre.values().chain(post.values()).any(|balance| {
         balance.mint == expected.mint
@@ -495,6 +497,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const DEVNET_USDC: &str = zeroclaw_solana_core::network::DEVNET_USDC_MINT;
+
     fn pk(byte: u8) -> String {
         bs58::encode([byte; 32]).into_string()
     }
@@ -505,6 +509,7 @@ mod tests {
         ExpectedPayment {
             reference: pk(6),
             recipient: pk(7),
+            network: SolanaNetwork::Devnet,
             mint: DEVNET_USDC.into(),
             amount: 1_000_000,
             decimals: 6,
@@ -559,6 +564,28 @@ mod tests {
             json!({"programIdIndex":0,"accounts":[5],"data":""});
         tx["meta"]["innerInstructions"] = json!([{"index":0,"instructions":[ix]}]);
         assert_eq!(verify(&tx).unwrap().unwrap().transfer_index, "inner:0:0");
+    }
+
+    #[test]
+    fn mainnet_invoice_verifies_only_against_mainnet_usdc() {
+        let mut tx = fixture();
+        let mint = SolanaNetwork::MainnetBeta.usdc_mint();
+        tx["transaction"]["message"]["accountKeys"][3] = json!(mint);
+        for field in ["preTokenBalances", "postTokenBalances"] {
+            for balance in tx["meta"][field].as_array_mut().unwrap() {
+                balance["mint"] = json!(mint);
+            }
+        }
+        let mut expected = expected();
+        expected.network = SolanaNetwork::MainnetBeta;
+        expected.mint = mint.into();
+        assert!(verify_transfer(&expected, &sig(), &tx).unwrap().is_some());
+
+        expected.mint = DEVNET_USDC.into();
+        assert_eq!(
+            verify_transfer(&expected, &sig(), &tx).unwrap_err(),
+            VerifyError::Unsupported
+        );
     }
 
     #[test]

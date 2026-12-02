@@ -5,21 +5,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, Postgres, Transaction};
+use std::str::FromStr;
 use uuid::Uuid;
-use zeroclaw_solana_core::amount::{ExactAmount, USDC_DECIMALS};
+use zeroclaw_solana_core::{
+    amount::{ExactAmount, USDC_DECIMALS},
+    network::SolanaNetwork,
+};
 
 use crate::{
     auth::Identity,
-    config::validate_payment_origin,
+    config::validate_frontend_origin,
     error::ApiError,
     keys,
     model::{ApprovalStatus, KeyScope, Merchant, Role},
     store::{audit, context, lock, member, Store},
 };
 
-const NETWORK: &str = "devnet";
-const MINT: &str = zeroclaw_solana_core::risk::DEVNET_USDC_MINT;
-const WARNING: &str = "DEVNET TEST ONLY: manually switch your wallet to devnet. Tokens have no financial value. Settlement verification is available but requires a running finalization worker and trusted devnet RPC; the capability flag is not proof of payment.";
+const DEVNET_WARNING: &str = "DEVNET TEST ONLY: manually switch your wallet to devnet. Tokens have no financial value. Settlement is updated by the separate worker from finalized devnet transactions.";
+const MAINNET_WARNING: &str = "MAINNET: this invoice requests real USDC with financial value. Verify the amount, recipient, and Solana mainnet network in your wallet before approving. Settlement is updated by the separate worker from finalized mainnet transactions.";
 
 // Never derive Debug: the API-key variant contains credentials.
 pub enum InvoiceActor<'a> {
@@ -189,9 +192,21 @@ impl Store {
         idempotency_key: &str,
         input: InvoiceInput,
     ) -> Result<InvoiceCreation, ApiError> {
+        self.create_invoice_on_network(actor, origin, SolanaNetwork::Devnet, idempotency_key, input)
+            .await
+    }
+
+    pub async fn create_invoice_on_network(
+        &self,
+        actor: InvoiceActor<'_>,
+        origin: &str,
+        network: SolanaNetwork,
+        idempotency_key: &str,
+        input: InvoiceInput,
+    ) -> Result<InvoiceCreation, ApiError> {
         validate_idempotency_key(idempotency_key)?;
-        let origin = validate_payment_origin(origin)
-            .map_err(|_| ApiError::invalid("Invalid payment origin"))?;
+        let origin = validate_frontend_origin(origin)
+            .map_err(|_| ApiError::invalid("Invalid frontend origin"))?;
         let input = NormalizedInput::new(input)?;
         let request_hash = input.fingerprint();
         let Authorized {
@@ -211,6 +226,11 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?
         {
+            if record.network != network.as_str() {
+                return Err(ApiError::conflict(
+                    "Idempotency key already belongs to a different network",
+                ));
+            }
             if record.request_hash != request_hash {
                 return Err(ApiError::conflict(
                     "Idempotency key already used for a different invoice",
@@ -225,14 +245,13 @@ impl Store {
         }
         let (wallet_id, recipient, verified_at): (Uuid, String, DateTime<Utc>) = sqlx::query_as(
             "SELECT id,address,verified_at FROM receiving_wallets WHERE merchant_id=$1 \
-             AND network='devnet' AND is_default AND verified_at IS NOT NULL",
+             AND network=$2 AND is_default AND verified_at IS NOT NULL",
         )
         .bind(merchant.id)
+        .bind(network.as_str())
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or_else(|| {
-            ApiError::conflict("A verified default devnet receiving wallet is required")
-        })?;
+        .ok_or_else(|| ApiError::conflict("A verified default receiving wallet is required"))?;
         // Capture issuance time after authorization and lock waits, not at
         // transaction start, so a new invoice gets its full 30-minute lifetime.
         let created_at: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
@@ -241,7 +260,7 @@ impl Store {
         let expires_at = created_at + Duration::minutes(30);
         let reference = random_reference();
         let token = checkout_token(merchant.id);
-        let policy = policy_snapshot(wallet_id, verified_at);
+        let policy = policy_snapshot(wallet_id, verified_at, network);
         let record = sqlx::query_as::<_, InvoiceRecord>(
             "INSERT INTO invoices \
              (id,merchant_id,wallet_id,merchant_name,recipient,network,mint,decimals,\
@@ -255,8 +274,8 @@ impl Store {
         .bind(wallet_id)
         .bind(&merchant.name)
         .bind(recipient)
-        .bind(NETWORK)
-        .bind(MINT)
+        .bind(network.as_str())
+        .bind(network.usdc_mint())
         .bind(i16::from(USDC_DECIMALS))
         .bind(input.amount.base_units().to_string())
         .bind(reference)
@@ -297,14 +316,26 @@ impl Store {
     }
 
     pub async fn invoice(&self, actor: InvoiceActor<'_>, id: Uuid) -> Result<Invoice, ApiError> {
+        self.invoice_on_network(actor, SolanaNetwork::Devnet, id)
+            .await
+    }
+
+    pub async fn invoice_on_network(
+        &self,
+        actor: InvoiceActor<'_>,
+        network: SolanaNetwork,
+        id: Uuid,
+    ) -> Result<Invoice, ApiError> {
         let Authorized {
             mut tx, merchant, ..
         } = self.invoice_actor(actor, false).await?;
         let record = sqlx::query_as::<_, InvoiceRecord>(
-            "SELECT *,expires_at<=clock_timestamp() AS expired FROM invoices WHERE merchant_id=$1 AND id=$2",
+            "SELECT *,expires_at<=clock_timestamp() AS expired FROM invoices \
+             WHERE merchant_id=$1 AND id=$2 AND network=$3",
         )
         .bind(merchant.id)
         .bind(id)
+        .bind(network.as_str())
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -318,14 +349,25 @@ impl Store {
         actor: InvoiceActor<'_>,
         after: Option<Uuid>,
     ) -> Result<Vec<Invoice>, ApiError> {
+        self.invoices_on_network(actor, SolanaNetwork::Devnet, after)
+            .await
+    }
+
+    pub async fn invoices_on_network(
+        &self,
+        actor: InvoiceActor<'_>,
+        network: SolanaNetwork,
+        after: Option<Uuid>,
+    ) -> Result<Vec<Invoice>, ApiError> {
         let Authorized {
             mut tx, merchant, ..
         } = self.invoice_actor(actor, false).await?;
         let records = sqlx::query_as::<_, InvoiceRecord>(
             "SELECT *,expires_at<=clock_timestamp() AS expired FROM invoices \
-             WHERE merchant_id=$1 AND ($2::uuid IS NULL OR id>$2) ORDER BY id LIMIT 100",
+             WHERE merchant_id=$1 AND network=$2 AND ($3::uuid IS NULL OR id>$3) ORDER BY id LIMIT 100",
         )
         .bind(merchant.id)
+        .bind(network.as_str())
         .bind(after)
         .fetch_all(&mut *tx)
         .await?;
@@ -338,6 +380,15 @@ impl Store {
     }
 
     pub async fn public_checkout(&self, token: &str) -> Result<PublicCheckout, ApiError> {
+        self.public_checkout_on_network(SolanaNetwork::Devnet, token)
+            .await
+    }
+
+    pub async fn public_checkout_on_network(
+        &self,
+        network: SolanaNetwork,
+        token: &str,
+    ) -> Result<PublicCheckout, ApiError> {
         let merchant = parse_checkout_token(token).ok_or_else(ApiError::not_found)?;
         let mut tx = self.pool.begin().await?;
         context(&mut tx, None, Some(merchant), false).await?;
@@ -345,10 +396,11 @@ impl Store {
         let record = sqlx::query_as::<_, InvoiceRecord>(
             "SELECT i.*,i.expires_at<=clock_timestamp() AS expired FROM invoices i \
              JOIN merchants m ON m.id=i.merchant_id \
-             WHERE i.merchant_id=$1 AND i.checkout_token=$2 AND m.status<>'suspended'",
+             WHERE i.merchant_id=$1 AND i.checkout_token=$2 AND i.network=$3 AND m.status<>'suspended'",
         )
         .bind(merchant)
         .bind(token)
+        .bind(network.as_str())
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -418,12 +470,12 @@ fn validate_idempotency_key(key: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn policy_snapshot(wallet_id: Uuid, verified_at: DateTime<Utc>) -> Value {
-    let allowed = zeroclaw_solana_core::risk::accept_hosted_devnet_mint(MINT);
+fn policy_snapshot(wallet_id: Uuid, verified_at: DateTime<Utc>, network: SolanaNetwork) -> Value {
+    let mint = network.usdc_mint();
     json!({
-        "version": "devnet-usdc-v2",
-        "decision": if allowed { "allow" } else { "deny" },
-        "network": NETWORK, "mint": MINT, "decimals": USDC_DECIMALS,
+        "version": format!("{}-usdc-v1", network.as_str()),
+        "decision": "allow",
+        "network": network.as_str(), "mint": mint, "decimals": USDC_DECIMALS,
         "evidence": {
             "wallet_id": wallet_id,
             "wallet_verified_at": verified_at,
@@ -431,13 +483,20 @@ fn policy_snapshot(wallet_id: Uuid, verified_at: DateTime<Utc>) -> Value {
             "settlement_verification": "Expected RPC verification by a separate finalization worker; payment requires persisted finalized evidence."
         },
         "limitations": [
-            "Mint decision is core::risk::accept_hosted_devnet_mint. Live mint account scoring is not run at invoice creation.",
-            "Settlement verification requires a running worker and trusted devnet RPC.",
+            "The supported USDC mint is fixed for this deployment. Live mint account scoring is not run at invoice creation.",
+            "Settlement verification requires a running worker and a trusted RPC endpoint for the configured network.",
             "Partial payments are not aggregated."
         ],
-        "test_mode": true, "settlement_verification_enabled": true,
-        "warning": WARNING
+        "test_mode": network.test_mode(), "settlement_verification_enabled": true,
+        "warning": network_warning(network)
     })
+}
+
+fn network_warning(network: SolanaNetwork) -> &'static str {
+    match network {
+        SolanaNetwork::Devnet => DEVNET_WARNING,
+        SolanaNetwork::MainnetBeta => MAINNET_WARNING,
+    }
 }
 
 fn random_reference() -> String {
@@ -465,11 +524,11 @@ fn parse_checkout_token(token: &str) -> Option<Uuid> {
     (bytes.len() == 32 && URL_SAFE_NO_PAD.encode(bytes) == secret).then_some(id)
 }
 
-fn solana_pay_uri(recipient: &str, amount: ExactAmount, reference: &str) -> String {
+fn solana_pay_uri(recipient: &str, amount: ExactAmount, reference: &str, mint: &str) -> String {
     zeroclaw_solana_core::pay::transfer_request_url(
         recipient,
         &amount.to_decimal_string(),
-        MINT,
+        mint,
         None,
         Some(reference),
     )
@@ -495,13 +554,16 @@ impl InvoiceRecord {
 
     fn payment_url(&self, amount: ExactAmount, suspended: bool) -> Option<String> {
         (!suspended && !self.expired && self.status == "pending")
-            .then(|| solana_pay_uri(&self.recipient, amount, &self.reference))
+            .then(|| solana_pay_uri(&self.recipient, amount, &self.reference, &self.mint))
     }
 
     fn into_invoice(self, suspended: bool) -> Result<Invoice, ApiError> {
         let amount = self.amount()?;
         let status = self.effective_status();
         let solana_pay_url = self.payment_url(amount, suspended);
+        let network = SolanaNetwork::from_str(&self.network)
+            .map_err(|_| ApiError::invalid("Invalid persisted invoice network"))?;
+        let test_mode = network.test_mode();
         Ok(Invoice {
             id: self.id,
             merchant_id: self.merchant_id,
@@ -520,15 +582,15 @@ impl InvoiceRecord {
             payment_review_required: self.payment_review_required,
             policy: self.policy,
             checkout_url: format!(
-                "{}/v1/checkout/{}",
+                "{}/#/checkout/{}",
                 self.checkout_origin, self.checkout_token
             ),
             solana_pay_url,
             created_at: self.created_at,
             expires_at: self.expires_at,
-            test_mode: true,
+            test_mode,
             settlement_verification_enabled: true,
-            warning: WARNING,
+            warning: network_warning(network),
         })
     }
 
@@ -536,6 +598,8 @@ impl InvoiceRecord {
         let amount = self.amount()?;
         let status = self.effective_status();
         let solana_pay_url = self.payment_url(amount, false);
+        let network = SolanaNetwork::from_str(&self.network)
+            .map_err(|_| ApiError::invalid("Invalid persisted invoice network"))?;
         Ok(PublicCheckout {
             merchant_name: self.merchant_name,
             recipient: self.recipient,
@@ -551,9 +615,9 @@ impl InvoiceRecord {
             payment_review_required: self.payment_review_required,
             expires_at: self.expires_at,
             solana_pay_url,
-            test_mode: true,
+            test_mode: network.test_mode(),
             settlement_verification_enabled: true,
-            warning: WARNING,
+            warning: network_warning(network),
         })
     }
 }
@@ -670,18 +734,28 @@ mod tests {
     fn uri_is_exact_and_does_not_imply_a_wallet_network() {
         let amount = ExactAmount::parse("18446744073709.551615", 6).unwrap();
         assert_eq!(
-            solana_pay_uri("receiver", amount, "reference"),
+            solana_pay_uri(
+                "receiver",
+                amount,
+                "reference",
+                SolanaNetwork::Devnet.usdc_mint(),
+            ),
             format!(
-                "solana:receiver?amount=18446744073709.551615&spl-token={MINT}&reference=reference"
+                "solana:receiver?amount=18446744073709.551615&spl-token={}&reference=reference",
+                SolanaNetwork::Devnet.usdc_mint()
             )
         );
         assert_eq!(
             solana_pay_uri(
                 "receiver",
                 ExactAmount::parse("0.000001", 6).unwrap(),
-                "ref"
+                "ref",
+                SolanaNetwork::Devnet.usdc_mint()
             ),
-            format!("solana:receiver?amount=0.000001&spl-token={MINT}&reference=ref")
+            format!(
+                "solana:receiver?amount=0.000001&spl-token={}&reference=ref",
+                SolanaNetwork::Devnet.usdc_mint()
+            )
         );
     }
 
@@ -693,8 +767,8 @@ mod tests {
             wallet_id: Uuid::new_v4(),
             merchant_name: "Snapshot shop".into(),
             recipient: "receiver".into(),
-            network: NETWORK.into(),
-            mint: MINT.into(),
+            network: SolanaNetwork::Devnet.as_str().into(),
+            mint: SolanaNetwork::Devnet.usdc_mint().into(),
             decimals: 6,
             amount_base_units: u64::MAX.to_string(),
             reference: random_reference(),
@@ -719,18 +793,18 @@ mod tests {
         let verified_at = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        let policy = policy_snapshot(wallet_id, verified_at);
-        assert_eq!(policy["version"], "devnet-usdc-v2");
+        let policy = policy_snapshot(wallet_id, verified_at, SolanaNetwork::Devnet);
+        assert_eq!(policy["version"], "devnet-usdc-v1");
         assert_eq!(policy["decision"], "allow");
         assert_eq!(policy["network"], "devnet");
-        assert_eq!(policy["mint"], MINT);
+        assert_eq!(policy["mint"], SolanaNetwork::Devnet.usdc_mint());
         assert_eq!(policy["evidence"]["wallet_id"], json!(wallet_id));
         assert_eq!(policy["evidence"]["wallet_verified_at"], json!(verified_at));
         assert_eq!(
             policy["limitations"],
             json!([
-                "Mint decision is core::risk::accept_hosted_devnet_mint. Live mint account scoring is not run at invoice creation.",
-                "Settlement verification requires a running worker and trusted devnet RPC.",
+                "The supported USDC mint is fixed for this deployment. Live mint account scoring is not run at invoice creation.",
+                "Settlement verification requires a running worker and a trusted RPC endpoint for the configured network.",
                 "Partial payments are not aggregated."
             ])
         );
@@ -744,19 +818,24 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Expected RPC verification"));
-        assert_eq!(policy["warning"], WARNING);
+        assert_eq!(policy["warning"], DEVNET_WARNING);
         for required in [
             "DEVNET TEST ONLY",
             "manually switch",
             "no financial value",
-            "running finalization worker",
-            "trusted devnet RPC",
-            "not proof of payment",
+            "separate worker",
+            "finalized devnet transactions",
         ] {
-            assert!(WARNING.contains(required), "{required}");
+            assert!(DEVNET_WARNING.contains(required), "{required}");
         }
-        assert!(!WARNING.contains("disabled"));
-        assert!(!WARNING.contains("payment is not confirmed"));
+        let mainnet_policy = policy_snapshot(wallet_id, verified_at, SolanaNetwork::MainnetBeta);
+        assert_eq!(mainnet_policy["network"], "mainnet-beta");
+        assert_eq!(
+            mainnet_policy["mint"],
+            SolanaNetwork::MainnetBeta.usdc_mint()
+        );
+        assert_eq!(mainnet_policy["test_mode"], false);
+        assert!(MAINNET_WARNING.contains("real USDC"));
     }
 
     fn receipt() -> Value {
@@ -912,7 +991,7 @@ mod tests {
         assert!(invoice["checkout_url"]
             .as_str()
             .unwrap()
-            .starts_with("https://pay.example/v1/checkout/"));
+            .starts_with("https://pay.example/#/checkout/"));
         assert_eq!(invoice["status"], "pending");
         for private in ["checkout_token", "request_hash", "idempotency_key"] {
             assert!(invoice.get(private).is_none());

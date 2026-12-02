@@ -99,7 +99,11 @@ mod component {
             let parsed: ExecuteArgs = match serde_json::from_str(&args) {
                 Ok(a) => a,
                 Err(e) => {
-                    emit(PluginAction::Fail, PluginOutcome::Failure, "invalid arguments");
+                    emit(
+                        PluginAction::Fail,
+                        PluginOutcome::Failure,
+                        "invalid arguments",
+                    );
                     return Ok(ToolResult {
                         success: false,
                         output: String::new(),
@@ -124,7 +128,11 @@ mod component {
                             result.url, result.summary
                         )
                     });
-                    emit(PluginAction::Complete, PluginOutcome::Success, "pay request generated");
+                    emit(
+                        PluginAction::Complete,
+                        PluginOutcome::Success,
+                        "pay request generated",
+                    );
                     Ok(ToolResult {
                         success: true,
                         output,

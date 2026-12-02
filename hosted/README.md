@@ -1,16 +1,18 @@
-# Hosted devnet invoices
+# Hosted Solana USDC invoices
 
-The hosted service is the payment product: a merchant verifies a devnet
-receiving wallet, creates an exact-amount USDC invoice, and the API returns a
-Solana Pay URL built by the shared `core` crate. A separate reconciliation
-worker reads finalized devnet transactions and writes the settlement status.
-The SPA in [`web/`](../web/) only displays that status.
+The hosted service is the payment product: a merchant verifies a receiving
+wallet for the configured network, creates an exact-amount USDC invoice, and the
+API returns a Solana Pay URL built by the shared `core` crate. A separate
+reconciliation worker reads finalized transactions and writes settlement status.
+The independently deployable SPA in [`web/`](../web/) only displays that status.
 
-**Devnet only. Test USDC has no monetary value. Mainnet is disabled for every
-approval state.** No environment variable enables mainnet. There is no inline
-payment detection in `serve`: **the worker must be running for an invoice to
-become `paid`.** A Solana Pay URL or an RPC response is not proof of payment. The
-paid status is backed by a persisted, finalized transaction observation.
+Set `SOLANA_NETWORK` explicitly to `devnet` or `mainnet-beta` in both API and
+worker environments. Devnet USDC has no monetary value; mainnet invoices use
+Circle USDC and involve real funds. Run devnet and mainnet as separate
+deployments with separate databases. There is no inline payment detection in
+`serve`: **the worker must be running for an invoice to become `paid`.** A
+Solana Pay URL or an RPC response is not proof of payment. Paid status is backed
+by a persisted, finalized transaction observation.
 
 ## What exists
 
@@ -21,13 +23,13 @@ paid status is backed by a persisted, finalized transaction observation.
 - Independent operator review with approval, rejection, suspension and notes.
 - Random merchant-bound API keys, stored only as SHA-256 hashes, with one-time
   plaintext issuance and revocation.
-- Owner-only, literal-message Ed25519 wallet proofs; a verified default devnet
-  receiving wallet.
-- Exact-amount, immutable 30-minute devnet USDC invoice snapshots,
+- Owner-only, literal-message Ed25519 wallet proofs; a verified default
+  receiving wallet bound to the deployment's network.
+- Exact-amount, immutable 30-minute network-specific USDC invoice snapshots,
   merchant-scoped idempotency, and scoped API-key reads/creation.
 - Public bearer-capability JSON checkout plus the static SPA in `web/`.
 - A separate reconciliation worker with its own database role.
-- Finalized devnet evidence in `payment_observations`, invoice settlement to
+- Finalized network-bound evidence in `payment_observations`, invoice settlement to
   `paid` or `review_required`, and a retained first receipt.
 - PostgreSQL migrations, forced tenant RLS, transactional audit writes,
   liveness/readiness endpoints, bounded bodies and concurrency.
@@ -40,13 +42,13 @@ The worker is the only writer of settlement state.
    `0004`).
 2. The worker claims one due job with a 60-second lease
    (`FOR UPDATE SKIP LOCKED`) and clears any pooled tenant context.
-3. It calls `getGenesisHash` and requires the Solana devnet genesis hash.
-   A mainnet, testnet, localnet or typo endpoint is refused. This check runs at
-   startup and on every reconciliation attempt.
+3. It calls `getGenesisHash` and requires the genesis hash for `SOLANA_NETWORK`.
+   A different cluster or typo endpoint is refused. This check runs at startup
+   and on every reconciliation attempt.
 4. It lists signatures for the invoice reference at `finalized` commitment,
    fetches each transaction with `finalized` commitment, and runs the pure
    verifier in `src/verification.rs`.
-5. The verifier requires the reference, the devnet USDC mint, the invoice
+5. The verifier requires the reference, the configured network's USDC mint, the invoice
    recipient, a positive token amount, and a finalized block time inside the
    invoice window (creation time through expiry plus a retention scan). It
    rejects wrong mints, wrong recipients, wrong references, malformed or
@@ -67,7 +69,7 @@ The worker is the only writer of settlement state.
 If the worker is stopped, `serve` continues to return `pending` or `expired`.
 There is no API path that marks an invoice paid by hand.
 
-`src/chain.rs` is the bounded devnet RPC transport; `src/verification.rs` is pure
+`src/chain.rs` is the bounded network-checked RPC transport; `src/verification.rs` is pure
 verification. `core/src/rpc.rs` is the plugin transport. They are separate on
 purpose; merging them is a later cleanup, not this product.
 
@@ -79,15 +81,12 @@ The hosted crate depends on `zeroclaw-solana-core`. It does not fork the rules:
   6 USDC decimals, stores `u64` base units, and formats canonical decimals.
 - `core::pay::transfer_request_url` builds the `solana:` URL in
   `src/invoice.rs`.
-- `core::risk::DEVNET_USDC_MINT` and
-  `core::risk::accept_hosted_devnet_mint` are the single devnet mint decision.
-  This is an explicit allowlist exception in the scorer, not a live mainnet risk
-  verdict.
+- `core::network::SolanaNetwork` binds the deployment to a genesis hash and
+  canonical USDC mint: devnet USDC on devnet or Circle USDC on mainnet-beta.
 - `core::risk::assess_risk` and `RiskConfig` remain the plugin scoring engine.
 
 Hosted invoice creation does not make a live mint/RPC risk call. The policy
-snapshot records the fixed devnet allowlist decision and that limitation. The
-devnet mint is not a safety endorsement and is not mainnet approval.
+snapshot records the fixed network-specific USDC mint and that limitation.
 
 ## Identity provider
 
@@ -140,32 +139,51 @@ manager or a trusted environment file. Never commit credentials. See
 | --- | --- | --- |
 | `DATABASE_URL` | Required | PostgreSQL URL for the restricted HTTP role (`hosted_runtime`) |
 | `BIND_ADDR` | `127.0.0.1:8080` | Plain HTTP listener |
-| `PAYMENT_ORIGIN` | Required | Canonical public origin used in wallet proofs and checkout links. HTTPS, except explicit HTTP loopback development hosts |
+| `SOLANA_NETWORK` | Required | Deployment profile: `devnet` or `mainnet-beta`; use matching API and worker settings |
+| `FRONTEND_ORIGIN` | Required | Canonical static frontend origin used in wallet proofs, checkout links, and CORS. HTTPS, except explicit HTTP loopback development hosts |
 | `OIDC_ISSUER` | Required | Exact trusted HTTPS issuer |
 | `OIDC_AUDIENCE` | Required | Dedicated API audience |
 | `OIDC_JWKS_URL` | Required | Trusted HTTPS JWKS endpoint |
 | `OPERATOR_SUBJECTS` | Empty | Comma-separated provider subjects; whitespace trimmed. Empty disables operator actions |
 | `RUST_LOG` | `solana_payments_hosted=info` | Tracing filter. Never log credentials, authorization headers, or checkout tokens/URLs |
 
-`PAYMENT_ORIGIN` must be an origin such as `https://pay.example.com`, with no
+`FRONTEND_ORIGIN` must be an origin such as `https://pay.example.com`, with no
 credentials, non-root path, query, or fragment. HTTP is accepted only for
 `localhost`, `127.0.0.1`, or `[::1]`. Ports are allowed. A root `/` is
 canonicalized away. Set the externally reachable origin; the server does not
 infer it from request headers. Changing it invalidates outstanding wallet proofs;
-existing invoices retain the origin stored at creation.
+existing invoices retain the origin stored at creation. Browser API requests
+are accepted only from this exact origin; the static UI's `apiBase` may point to
+a separate API origin.
 
 ### Worker (`worker`)
 
 | Variable | Required/default | Meaning |
 | --- | --- | --- |
 | `DATABASE_URL` | Required | PostgreSQL URL for the restricted reconciliation role (`hosted_worker`) |
-| `SOLANA_RPC_URL` | `https://api.devnet.solana.com` | Devnet RPC endpoint. HTTP only for explicit loopback tests |
+| `SOLANA_NETWORK` | Required | Must match the API deployment profile |
+| `SOLANA_RPC_URL` | Profile-specific public endpoint | RPC endpoint for the configured network; use a production-grade provider on mainnet. HTTP only for explicit loopback tests |
 | `WORKER_POLL_MS` | `1000` | Idle delay between claims, 250..60000 |
 | `RUST_LOG` | `solana_payments_hosted=info` | Tracing filter |
 
-The worker requires no OIDC variables. It has no mainnet switch and no
-"skip settlement" flag. Startup fails unless `getGenesisHash` returns the devnet
-value in `src/chain.rs`.
+The worker requires no OIDC variables and has no "skip settlement" flag.
+Startup fails unless `getGenesisHash` matches the configured profile.
+
+## Standalone frontend
+
+The static files in `web/` can be deployed independently from the API. Configure
+`web/config.js` with the API origin (`apiBase`), public OIDC client ID and
+authorization/token endpoints, callback path, network fallback, and operator
+subject used only for UI visibility. Do not put credentials or API keys in the
+frontend bundle. Register `https://<frontend-origin>/callback` with the OIDC
+provider and allow the frontend origin at the provider's token endpoint.
+
+Set the API's `FRONTEND_ORIGIN` to the exact frontend origin. The API uses it
+for CORS, wallet-proof origin binding, and checkout links. CORS allows only that
+origin and the required API methods/headers; merchant authorization remains
+server-side. The frontend is served from the origin root and uses hash routes,
+so configure the static host to serve `index.html` for `/callback`.
+`web/config.mainnet.example.js` shows a separate-origin mainnet setup.
 
 ## PostgreSQL roles and grants
 
@@ -227,7 +245,7 @@ invoice terms or evidence to be rewritten. Run `migrate` before either process.
 # Migrations (owner role)
 cargo run -p solana-payments-hosted -- migrate
 
-# API (restricted HTTP role; OIDC_* and PAYMENT_ORIGIN required)
+# API (restricted HTTP role; OIDC_*, SOLANA_NETWORK, FRONTEND_ORIGIN required)
 cargo run -p solana-payments-hosted -- serve
 
 # Reconciliation worker (restricted worker role; separate process/unit)
@@ -287,7 +305,7 @@ objects reject unknown fields.
 | Method/path | Authentication and behavior |
 | --- | --- |
 | `GET /health/live` | Public; process liveness |
-| `GET /health/ready` | Public; schema probe, `milestone:"devnet_invoices"`, `mainnet_payments_enabled:false` |
+| `GET /health/ready` | Public; schema probe and configured `network`, `mint`, `decimals`, and `test_mode` |
 | `POST /v1/merchants` | Verified JWT; `{"name":"Example Shop"}`; draft + owner |
 | `GET /v1/merchants` | Verified JWT; caller's merchants and roles |
 | `GET /v1/merchants/{merchant}` | Verified JWT + membership |
@@ -324,13 +342,13 @@ ordered by ascending UUID, not creation time.
    Do not reconstruct, JSON-encode, hash, or prefix it. Submit canonical base58 of
    exactly 64 signature bytes.
 3. `POST /v1/merchants/{merchant}/wallet-challenges/{challenge}/verify` with
-   `{"signature":"BASE58_SIGNATURE"}`. The wallet becomes the default devnet
+   `{"signature":"BASE58_SIGNATURE"}`. The wallet becomes the default
    receiving wallet only after a successful proof.
 
 Challenges expire after five minutes and are single-use. Creating a challenge
 invalidates every prior outstanding challenge for that merchant, even for another
 owner or address. The literal message binds the app, canonical origin, merchant,
-user, address, devnet, challenge id, nonce, and times. An expired or consumed
+user, address, configured network, challenge id, nonce, and times. An expired or consumed
 challenge returns a conflict; an invalid signature does not switch the wallet.
 
 This proves control, not a transfer or spending authorization. The backend never
@@ -340,9 +358,15 @@ idempotent replays are never retargeted.
 
 ## Invoice contract
 
-Only devnet USDC is allowed: mint `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`,
-6 decimals. These are test tokens with **no monetary value**. Clients cannot choose
-another network, mint, recipient, precision, policy, status, or expiry.
+The deployment accepts only its configured network and fixed USDC mint:
+
+| `SOLANA_NETWORK` | USDC mint | Decimals | Funds |
+| --- | --- | --- | --- |
+| `devnet` | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` | 6 | Test tokens; no monetary value |
+| `mainnet-beta` | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` | 6 | Real USDC; financial value |
+
+Clients cannot choose a different network, mint, recipient, precision, policy,
+status, or expiry.
 
 Creation takes:
 `{"amount":"12.34","description":"Test purchase","external_id":"order-123"}`
@@ -371,30 +395,32 @@ description, and external id; null and empty description differ. `"12.340000"` a
   origin change. Authorization, scope, revocation and suspension are still checked.
 - Same key, different payload: `409`.
 
-A verified default devnet wallet is required for a new invoice (otherwise `409`).
+A verified default wallet for the deployment's network is required for a new invoice (otherwise `409`).
 Creation snapshots the wallet/recipient, merchant name, amount, random 32-byte
 base58 reference, policy, checkout origin, and capability. Those fields are
 immutable. Expiry is 30 minutes from a fresh database timestamp after authorization
 and lock waits; replay cannot extend it.
 
-The policy is a fixed devnet allowlist, not live token-risk assessment.
-Authenticated invoices expose `policy.version:"devnet-usdc-v2"`,
-`decision:"allow"`, the fixed network/mint/decimals, the verified wallet id and time,
-and explicit limitations. `allow` is not a safety verdict or mainnet approval.
+The policy fixes the supported USDC mint for the selected deployment; it is not
+live token-risk assessment. Authenticated invoices expose the network, mint,
+decimals, verified wallet id/time, and explicit limitations. `allow` is not a
+general token safety verdict.
 
 Status is stored, not inferred from the clock except for pending expiry:
 `pending -> expired` is derived at read time. Only the worker moves an invoice to
 `paid` or `review_required`. A paid invoice keeps its receipt and status after
 expiry. A review invoice carries `payment_review_required:true`. Responses always
-include `test_mode:true`, `settlement_verification_enabled:true`, and the devnet
-warning. The flag describes the feature, not worker liveness or proof of payment.
+include a network-derived `test_mode`, `settlement_verification_enabled:true`,
+and a network-appropriate warning. The flag describes the feature, not worker
+liveness or proof of payment.
 
 ## Public checkout
 
-The authenticated invoice's `checkout_url` points to `GET /v1/checkout/{token}`
-at the stored `PAYMENT_ORIGIN`. It returns JSON, not HTML; the SPA renders it.
-No Authorization header is required: possession of the URL is a read-only bearer
-capability.
+The authenticated invoice's `checkout_url` points to the static SPA route
+`FRONTEND_ORIGIN/#/checkout/{token}`. The SPA fetches
+`GET /v1/checkout/{token}` from its configured `apiBase`; the endpoint returns
+JSON, not HTML. No Authorization header is required: possession of the checkout
+link is a read-only bearer capability.
 
 The token combines a canonical merchant UUID with 32 random secret bytes encoded
 base64url without padding. The UUID alone does not authorize lookup. Unlike API
@@ -413,7 +439,7 @@ expiry does not revoke the capability. Suspension suppresses payment URLs.
 
 The Solana Pay URI is
 `solana:RECIPIENT?amount=DECIMAL&spl-token=MINT&reference=REFERENCE`. It does not
-switch wallet clusters. The customer must switch to devnet manually. Neither a
+switch wallet clusters. The customer must verify the requested network manually. Neither a
 URI nor a checkout response is proof of payment; the worker's persisted observation
 is.
 
@@ -468,8 +494,6 @@ tests do not replace a real OIDC smoke test.
 
 Not part of this payment path; code is kept, not deleted:
 
-- Mainnet enablement. No config flag exists and none should be added by copying a
-  devnet switch.
 - `plugins/payment-watch` as settlement. It is an advisory recent-signature watcher
   and cannot declare an invoice paid.
 - `plugins/arc-pay-router` and multi-chain routing, until a live Arc demo is in scope.
@@ -492,8 +516,9 @@ Not part of this payment path; code is kept, not deleted:
   reconciliation backlog, and review-required invoices.
 - Redact `/v1/checkout/*` from ingress access logs and keep tokens, hashes, and
   database credentials out of logs.
-- Keep the devnet/no-value/mainnet-disabled warning visible in any frontend.
-- Do not present operator approval as permission for production payments.
-
-Mainnet enablement needs a separate reviewed design. It is not a flag flip on this
-service.
+- Keep the devnet/no-value warning visible in devnet deployments and the real-funds
+  warning visible in mainnet checkouts.
+- Use a dedicated mainnet database/deployment, managed OIDC, a production-grade
+  RPC provider, alerting for worker/reconciliation failures, and a reviewed
+  operational/incident response process before accepting real payments.
+- Do not present operator approval as a safety endorsement or payment confirmation.

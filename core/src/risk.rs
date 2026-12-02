@@ -8,7 +8,7 @@ pub const DEFAULT_TRUSTED_ISSUERS: &[&str] = &[
 ];
 
 /// Circle devnet USDC. Hosted invoices accept this mint and no other.
-pub const DEVNET_USDC_MINT: &str = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+pub const DEVNET_USDC_MINT: &str = crate::network::DEVNET_USDC_MINT;
 
 /// Hosted devnet invoice policy. This is an explicit mint exception, not a
 /// live `assess_risk` result and not a mainnet approval.

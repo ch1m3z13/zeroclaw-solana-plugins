@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde_json::json;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use uuid::Uuid;
-use zeroclaw_solana_core::amount::USDC_DECIMALS;
+use zeroclaw_solana_core::{amount::USDC_DECIMALS, network::SolanaNetwork};
 
 use crate::{
     error::ApiError,
@@ -60,12 +60,15 @@ struct Snapshot {
 
 impl Snapshot {
     fn expected(&self) -> Result<ExpectedPayment, ApiError> {
+        let network = self
+            .network
+            .parse::<SolanaNetwork>()
+            .map_err(|_| ApiError::invalid("Unsupported persisted invoice network"))?;
         let amount = self
             .amount_base_units
             .parse::<u64>()
             .map_err(|_| ApiError::invalid("Invalid persisted invoice amount"))?;
-        if self.network != "devnet"
-            || self.mint != zeroclaw_solana_core::risk::DEVNET_USDC_MINT
+        if self.mint != network.usdc_mint()
             || self.decimals != i16::from(USDC_DECIMALS)
             || amount == 0
         {
@@ -74,6 +77,7 @@ impl Snapshot {
         Ok(ExpectedPayment {
             reference: self.reference.clone(),
             recipient: self.recipient.clone(),
+            network,
             mint: self.mint.clone(),
             amount,
             decimals: 6,
@@ -255,12 +259,13 @@ impl ReconciliationStore {
         let inserted = sqlx::query(
             "INSERT INTO public.payment_observations \
              (id,invoice_id,merchant_id,network,signature,transfer_index,slot,block_time,amount_base_units,classification) \
-             VALUES ($1,$2,$3,'devnet',$4,$5,$6,$7,$8,$9) \
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) \
              ON CONFLICT (network,signature,transfer_index) DO NOTHING",
         )
         .bind(Uuid::new_v4())
         .bind(job.invoice_id)
         .bind(job.merchant_id)
+        .bind(expected.network.as_str())
         .bind(&transfer.signature)
         .bind(&transfer.transfer_index)
         .bind(slot)
@@ -289,7 +294,7 @@ impl ReconciliationStore {
                     "slot": transfer.slot,
                     "block_time": transfer.block_time,
                     "amount_base_units": transfer.amount.to_string(),
-                    "network": "devnet",
+                    "network": expected.network.as_str(),
                     "finalized": true,
                     "overpaid": classification == "overpaid",
                 }))
