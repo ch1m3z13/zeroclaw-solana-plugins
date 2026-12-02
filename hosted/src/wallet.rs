@@ -6,16 +6,15 @@ use serde::Serialize;
 use serde_json::json;
 use sqlx::FromRow;
 use uuid::Uuid;
+use zeroclaw_solana_core::network::SolanaNetwork;
 
 use crate::{
     auth::Identity,
-    config::validate_payment_origin,
+    config::validate_frontend_origin,
     error::ApiError,
     model::ApprovalStatus,
     store::{audit, lock, member, Store},
 };
-
-const NETWORK: &str = "devnet";
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct WalletChallenge {
@@ -43,7 +42,25 @@ impl Store {
         merchant: Uuid,
         address: &str,
     ) -> Result<WalletChallenge, ApiError> {
-        let origin = payment_origin(origin)?;
+        self.create_wallet_challenge_on_network(
+            identity,
+            origin,
+            SolanaNetwork::Devnet,
+            merchant,
+            address,
+        )
+        .await
+    }
+
+    pub async fn create_wallet_challenge_on_network(
+        &self,
+        identity: &Identity,
+        origin: &str,
+        network: SolanaNetwork,
+        merchant: Uuid,
+        address: &str,
+    ) -> Result<WalletChallenge, ApiError> {
+        let origin = frontend_origin(origin)?;
         wallet_key(address)?;
         let (mut tx, user) = self.transaction(identity, Some(merchant), false).await?;
         member(&mut tx, merchant, user).await?.require_owner()?;
@@ -57,8 +74,9 @@ impl Store {
             .await?;
         let expires_at = issued_at + Duration::minutes(5);
         let id = Uuid::new_v4();
-        let message =
-            challenge_message(id, merchant, user, address, &origin, issued_at, expires_at);
+        let message = challenge_message(
+            id, merchant, user, address, &origin, network, issued_at, expires_at,
+        );
         sqlx::query(
             "UPDATE wallet_challenges SET consumed_at=now() \
              WHERE merchant_id=$1 AND consumed_at IS NULL",
@@ -76,7 +94,7 @@ impl Store {
         .bind(merchant)
         .bind(user)
         .bind(address)
-        .bind(NETWORK)
+        .bind(network.as_str())
         .bind(&origin)
         .bind(message)
         .bind(issued_at)
@@ -88,7 +106,7 @@ impl Store {
             merchant,
             user,
             "wallet.challenge_created",
-            json!({"challenge_id":id,"address":address,"network":NETWORK}),
+            json!({"challenge_id":id,"address":address,"network":network.as_str()}),
         )
         .await?;
         tx.commit().await?;
@@ -103,7 +121,27 @@ impl Store {
         challenge_id: Uuid,
         signature: &str,
     ) -> Result<VerifiedWallet, ApiError> {
-        let origin = payment_origin(origin)?;
+        self.verify_wallet_on_network(
+            identity,
+            origin,
+            SolanaNetwork::Devnet,
+            merchant,
+            challenge_id,
+            signature,
+        )
+        .await
+    }
+
+    pub async fn verify_wallet_on_network(
+        &self,
+        identity: &Identity,
+        origin: &str,
+        network: SolanaNetwork,
+        merchant: Uuid,
+        challenge_id: Uuid,
+        signature: &str,
+    ) -> Result<VerifiedWallet, ApiError> {
+        let origin = frontend_origin(origin)?;
         let (mut tx, user) = self.transaction(identity, Some(merchant), false).await?;
         member(&mut tx, merchant, user).await?.require_owner()?;
         let current = lock(&mut tx, merchant).await?;
@@ -122,7 +160,7 @@ impl Store {
         .bind(merchant)
         .bind(user)
         .bind(&origin)
-        .bind(NETWORK)
+        .bind(network.as_str())
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -155,7 +193,7 @@ impl Store {
              WHERE merchant_id=$1 AND network=$2 AND is_default",
         )
         .bind(merchant)
-        .bind(NETWORK)
+        .bind(network.as_str())
         .execute(&mut *tx)
         .await?;
         let wallet = sqlx::query_as::<_, VerifiedWallet>(
@@ -170,7 +208,7 @@ impl Store {
         .bind(merchant)
         .bind(user)
         .bind(&address)
-        .bind(NETWORK)
+        .bind(network.as_str())
         .fetch_one(&mut *tx)
         .await?;
         audit(
@@ -179,7 +217,7 @@ impl Store {
             user,
             "wallet.verified",
             json!({"challenge_id":challenge_id,"wallet_id":wallet.id,
-                "address":address,"network":NETWORK}),
+                "address":address,"network":network.as_str()}),
         )
         .await?;
         tx.commit().await?;
@@ -192,13 +230,25 @@ impl Store {
         merchant: Uuid,
         after: Option<Uuid>,
     ) -> Result<Vec<VerifiedWallet>, ApiError> {
+        self.wallets_on_network(identity, SolanaNetwork::Devnet, merchant, after)
+            .await
+    }
+
+    pub async fn wallets_on_network(
+        &self,
+        identity: &Identity,
+        network: SolanaNetwork,
+        merchant: Uuid,
+        after: Option<Uuid>,
+    ) -> Result<Vec<VerifiedWallet>, ApiError> {
         let (mut tx, user) = self.transaction(identity, Some(merchant), false).await?;
         member(&mut tx, merchant, user).await?;
         let wallets = sqlx::query_as::<_, VerifiedWallet>(
             "SELECT id,address,network,is_default,verified_at FROM receiving_wallets \
-             WHERE merchant_id=$1 AND ($2::uuid IS NULL OR id>$2) ORDER BY id LIMIT 100",
+             WHERE merchant_id=$1 AND network=$2 AND ($3::uuid IS NULL OR id>$3) ORDER BY id LIMIT 100",
         )
         .bind(merchant)
+        .bind(network.as_str())
         .bind(after)
         .fetch_all(&mut *tx)
         .await?;
@@ -207,9 +257,9 @@ impl Store {
     }
 }
 
-fn payment_origin(origin: &str) -> Result<String, ApiError> {
-    let canonical =
-        validate_payment_origin(origin).map_err(|_| ApiError::invalid("Invalid payment origin"))?;
+fn frontend_origin(origin: &str) -> Result<String, ApiError> {
+    let canonical = validate_frontend_origin(origin)
+        .map_err(|_| ApiError::invalid("Invalid frontend origin"))?;
     if canonical.len() > 512 {
         return Err(ApiError::invalid("Invalid payment origin"));
     }
@@ -253,6 +303,7 @@ fn challenge_message(
     user: Uuid,
     address: &str,
     origin: &str,
+    network: SolanaNetwork,
     issued_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
 ) -> String {
@@ -267,7 +318,7 @@ fn challenge_message(
          Merchant: {merchant}\n\
          User: {user}\n\
          Wallet: {address}\n\
-         Network: {NETWORK}\n\
+         Network: {network}\n\
          Challenge: {id}\n\
          Nonce: {}\n\
          Issued at: {}\n\
@@ -307,8 +358,16 @@ mod tests {
         let merchant = Uuid::new_v4();
         let user = Uuid::new_v4();
         let origin = "https://pay.example";
-        let message =
-            challenge_message(id, merchant, user, &address, origin, issued_at, expires_at);
+        let message = challenge_message(
+            id,
+            merchant,
+            user,
+            &address,
+            origin,
+            SolanaNetwork::Devnet,
+            issued_at,
+            expires_at,
+        );
         assert!(message.len() <= 4096);
         assert!(message.contains("NOT a transaction"));
         let signature = sign(&key, &message);
@@ -319,7 +378,7 @@ mod tests {
             merchant.to_string(),
             user.to_string(),
             address.clone(),
-            NETWORK.to_owned(),
+            SolanaNetwork::Devnet.to_string(),
             id.to_string(),
             issued_at.to_rfc3339(),
             expires_at.to_rfc3339(),
@@ -334,8 +393,16 @@ mod tests {
             .unwrap();
         assert_eq!(URL_SAFE_NO_PAD.decode(nonce).unwrap().len(), 32);
         assert!(verify_proof(&address, &message.replace(nonce, "changed"), &signature).is_err());
-        let another =
-            challenge_message(id, merchant, user, &address, origin, issued_at, expires_at);
+        let another = challenge_message(
+            id,
+            merchant,
+            user,
+            &address,
+            origin,
+            SolanaNetwork::Devnet,
+            issued_at,
+            expires_at,
+        );
         assert_ne!(message, another);
         assert!(verify_proof(&address, &another, &signature).is_err());
         assert!(verify_proof(&address, &message, &sign(&self::key(8), &message)).is_err());

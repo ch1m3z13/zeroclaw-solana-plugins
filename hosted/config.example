@@ -3,19 +3,18 @@
 # through your process manager or source a trusted local copy in your shell.
 DATABASE_URL='postgres://hosted_runtime:REPLACE_ME@127.0.0.1:5432/hosted'
 BIND_ADDR='127.0.0.1:8080'
-# Required canonical public origin for wallet proofs and JSON checkout URLs.
-# Production: HTTPS (e.g. https://pay.example.com); no path, query, fragment,
-# or credentials. A root slash is accepted and removed by canonicalization.
-# HTTP is allowed ONLY for localhost, 127.0.0.1, or [::1] development hosts.
-PAYMENT_ORIGIN='http://127.0.0.1:8080'
+# Network is deployment-wide; the backend and worker must use the same value.
+# Use mainnet-beta only for a separately configured production deployment.
+SOLANA_NETWORK='devnet'
+# Canonical frontend origin used in wallet proofs, checkout links, and CORS.
+# Production: HTTPS; no path, query, fragment, or credentials.
+FRONTEND_ORIGIN='http://127.0.0.1:8080'
 OIDC_ISSUER='https://YOUR_IDENTITY_PROVIDER/'
 OIDC_AUDIENCE='solana-payments-api'
 OIDC_JWKS_URL='https://YOUR_IDENTITY_PROVIDER/.well-known/jwks.json'
 # Exact provider subject IDs, not emails or token role names. No default operator.
 OPERATOR_SUBJECTS=''
-# Devnet invoices only; no setting enables mainnet. This process only serves and
-# creates pending invoices. Settlement to `paid` requires the separate worker
-# process with the hosted_worker database role and a devnet SOLANA_RPC_URL.
-# Existing deployments also need migrations 0002/0003/0004 and new HTTP/worker grants;
-# see README.md. Never log checkout capability URLs/tokens, including at ingress.
+# This process creates and reads invoices; settlement requires the separate worker.
+# See README.md for mainnet deployment requirements and migrations.
+# Never log checkout capability URLs/tokens, including at ingress.
 RUST_LOG='solana_payments_hosted=info'

@@ -10,7 +10,7 @@ const MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
 const DECIMALS = 6;
 const NETWORK = 'devnet';
 const ORIGIN = 'http://127.0.0.1:8090';
-const WARNING = 'DEVNET TEST ONLY: manually switch your wallet to devnet. Tokens have no financial value. Settlement verification is available but requires a running finalization worker and trusted devnet RPC; the capability flag is not proof of payment.';
+const WARNING = 'DEVNET TEST ONLY: manually switch your wallet to devnet. Tokens have no financial value.';
 
 // Parse a canonical decimal string into base units (BigInt to avoid float error).
 function parseAmount(s) {
@@ -58,7 +58,7 @@ function createInvoice(store, merchantId, sub, input, idemKey) {
   if (existing) {
     if (existing.hash !== hash) throw http(409, 'idempotency key reused with a different payload');
     const inv = store.state.invoices.get(merchantId).find((i) => i.id === existing.invoiceId);
-    return { invoice: render(inv, m, false), idempotent_replay: true, mainnet_payments_enabled: false };
+    return { invoice: render(inv, m, false), idempotent_replay: true, network: NETWORK };
   }
 
   const now = Date.now();
@@ -78,7 +78,7 @@ function createInvoice(store, merchantId, sub, input, idemKey) {
   (store.state.invoices.get(m.id) || store.state.invoices.set(m.id, []).get(m.id)).push(inv);
   store.state.checkoutTokens.set(token, { merchantId: m.id, invoiceId: inv.id });
   store.state.idem.set(ikey, { hash, invoiceId: inv.id });
-  return { invoice: render(inv, m, false), idempotent_replay: false, mainnet_payments_enabled: false };
+  return { invoice: render(inv, m, false), idempotent_replay: false, network: NETWORK };
 }
 
 function listInvoices(store, merchantId, sub) {
@@ -94,7 +94,7 @@ function publicCheckout(store, token) {
   const m = store.getMerchant(ref.merchantId);
   const inv = (store.state.invoices.get(ref.merchantId) || []).find((i) => i.id === ref.invoiceId);
   if (!m || !inv) throw http(404, 'unknown checkout token');
-  return { checkout: renderPublic(inv, m), mainnet_payments_enabled: false };
+  return { checkout: renderPublic(inv, m), network: NETWORK };
 }
 
 function render(inv, m, _unused) {
@@ -109,7 +109,7 @@ function render(inv, m, _unused) {
     amount_base_units: inv.amount_base_units, amount: toDecimalString(micros),
     reference: inv.reference, description: inv.description, external_id: inv.external_id,
     status, payment_receipt: inv.payment_receipt, payment_review_required: inv.payment_review_required,
-    policy: inv.policy, checkout_url: `${inv.checkout_origin}/v1/checkout/${inv.checkout_token}`,
+    policy: inv.policy, checkout_url: `${inv.checkout_origin}/#/checkout/${inv.checkout_token}`,
     solana_pay_url: payUrl, created_at: inv.created_at, expires_at: inv.expires_at,
     test_mode: true, settlement_verification_enabled: true, warning: WARNING,
   };

@@ -177,9 +177,7 @@ pub fn decode_extensions(data: &[u8]) -> Result<Vec<Extension>, String> {
 }
 
 fn short_payload(type_id: u16, have: usize, need: usize) -> String {
-    format!(
-        "extension type {type_id}: payload too short ({have} bytes, need {need})"
-    )
+    format!("extension type {type_id}: payload too short ({have} bytes, need {need})")
 }
 
 /// Read a 32-byte `OptionalNonZeroPubkey`-style field.
@@ -213,18 +211,22 @@ fn decode_transfer_fee(value: &[u8]) -> Result<Extension, String> {
     const FEE_CONFIG_LEN: usize = 108;
     const FEE_LEN: usize = 18;
     if value.len() < FEE_CONFIG_LEN {
-        return Err(short_payload(EXT_TRANSFER_FEE_CONFIG, value.len(), FEE_CONFIG_LEN));
+        return Err(short_payload(
+            EXT_TRANSFER_FEE_CONFIG,
+            value.len(),
+            FEE_CONFIG_LEN,
+        ));
     }
 
     let older = read_transfer_fee(&value[72..72 + FEE_LEN]);
     let newer = read_transfer_fee(&value[90..90 + FEE_LEN]);
 
-    let (fee_basis_points, max_fee) = if newer.0 > older.0 || (newer.0 == older.0 && newer.1 >= older.1)
-    {
-        newer
-    } else {
-        older
-    };
+    let (fee_basis_points, max_fee) =
+        if newer.0 > older.0 || (newer.0 == older.0 && newer.1 >= older.1) {
+            newer
+        } else {
+            older
+        };
 
     Ok(Extension::TransferFee {
         fee_basis_points,
@@ -281,7 +283,11 @@ fn decode_interest_bearing(value: &[u8]) -> Result<Extension, String> {
 fn decode_transfer_hook(value: &[u8]) -> Result<Extension, String> {
     const TRANSFER_HOOK_LEN: usize = 64;
     if value.len() < TRANSFER_HOOK_LEN {
-        return Err(short_payload(EXT_TRANSFER_HOOK, value.len(), TRANSFER_HOOK_LEN));
+        return Err(short_payload(
+            EXT_TRANSFER_HOOK,
+            value.len(),
+            TRANSFER_HOOK_LEN,
+        ));
     }
 
     let program = &value[32..64];

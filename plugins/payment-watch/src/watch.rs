@@ -123,7 +123,11 @@ fn parse_transfer(tx: &serde_json::Value) -> Option<ParsedTransaction> {
         let info = parsed.get("info").unwrap_or(&serde_json::Value::Null);
         match info_type {
             "transfer" | "transferChecked" => {
-                mint = info.get("mint").and_then(|m| m.as_str()).unwrap_or("").to_string();
+                mint = info
+                    .get("mint")
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 amount = info
                     .get("tokenAmount")
                     .and_then(|a| a.get("uiAmount"))
@@ -218,10 +222,7 @@ mod tests {
             let sig = sig_info.get("signature").and_then(|v| v.as_str()).unwrap();
             if let Ok(Some(tx)) = rpc.get_transaction(sig) {
                 if let Some(p) = parse_transfer(&tx) {
-                    if p.mint
-                        == "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-                        && p.amount >= 25
-                    {
+                    if p.mint == "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" && p.amount >= 25 {
                         found = Some(p);
                     }
                 }

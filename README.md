@@ -1,21 +1,26 @@
 # Solana Payments
 
-Non-custodial Solana payment tooling: a hosted devnet invoice service built on a
-shared, testable rule library, plus optional ZeroClaw agent adapters.
+Non-custodial Solana payment tooling: a hosted USDC invoice service with
+deployment-level Solana network profiles, an independently deployable frontend,
+a shared rule library, and optional ZeroClaw agent adapters.
 
-**Devnet only. Test USDC has no monetary value. Mainnet remains disabled.** The
-hosted invoice is the payment product. Only the hosted reconciliation worker
+Devnet remains available for testing; mainnet-beta uses Circle USDC and real
+funds. Configure each deployment explicitly with `SOLANA_NETWORK`. Use separate
+deployments and databases for devnet and mainnet. Only the reconciliation worker
 can mark an invoice `paid`.
 
 ## The one payment path
 
-1. A merchant verifies a devnet receiving wallet by signing a literal message.
-2. The hosted API creates a 30-minute, exact-amount devnet USDC invoice. The
+1. A merchant verifies a receiving wallet for the deployment's configured
+   network by signing a literal message.
+2. The hosted API creates a 30-minute, exact-amount USDC invoice. The
    `solana:` checkout URL is built by `core::pay`, not by the API layer.
-3. The SPA in `web/` renders the public checkout JSON and the QR code.
-4. The customer pays on devnet. The wallet must be switched to devnet manually.
-5. The hosted worker scans the invoice reference on a trusted devnet RPC
-   endpoint. It requires the devnet genesis hash and `finalized` commitment level,
+3. The independently hosted SPA in `web/` renders the public checkout JSON and
+   QR code; its API origin and OIDC endpoints are deployment configuration.
+4. The customer verifies the requested network, amount, recipient, and USDC mint
+   in their wallet before authorizing a transfer.
+5. The hosted worker scans the invoice reference on a trusted RPC endpoint. It
+   requires the configured network's genesis hash and `finalized` commitment level,
    then verifies the reference, mint, recipient, amount, slot, block time, and
    transfer itself from the transaction.
 6. The worker writes `payment_observations` and settles the invoice:
@@ -37,8 +42,8 @@ no wallet-side confirmation that can substitute for the worker.
 | Path | Role |
 | --- | --- |
 | `core/` | Pure Rust rules: exact amounts, mint decoding, risk scoring, Solana Pay URL construction, plugin RPC transport |
-| `hosted/` | The payment product: Axum API, PostgreSQL schema/RLS, invoice storage, devnet RPC client, verification, reconciliation worker |
-| `web/` | Static, hash-routed SPA: login, merchant dashboard, wallet, API keys, invoices, public checkout |
+| `hosted/` | The payment product: Axum API, PostgreSQL schema/RLS, invoice storage, network-bound RPC client, verification, reconciliation worker |
+| `web/` | Static, hash-routed SPA: configurable API/OIDC endpoints, merchant dashboard, wallet, API keys, invoices, public checkout |
 | `deploy/` | VPS deployment: Caddy, PostgreSQL roles, systemd units for API + worker + local test IdP |
 | `idp/` | Local **test** OIDC issuer for the demo deployment. Not a production IdP |
 | `plugins/` | Optional ZeroClaw agent adapters. They call `core`; they do not settle invoices |
@@ -58,9 +63,10 @@ rules:
   decimals, strict decimal strings, no floating point).
 - Solana Pay URL: `core::pay::transfer_request_url`, called from
   `hosted/src/invoice.rs`.
-- Devnet mint policy: `core::risk::DEVNET_USDC_MINT` and
-  `core::risk::accept_hosted_devnet_mint`. This is an explicit allowlist
-  exception in the scorer, not a live mainnet risk verdict.
+- Network and USDC mint: `core::network::SolanaNetwork` binds each profile to
+  its genesis hash, RPC default, and canonical USDC mint. Hosted invoice
+  issuance accepts only that profile's fixed USDC mint; this is not live mint
+  account scoring or a general token risk verdict.
 - Risk scoring: `core::risk::assess_risk` / `RiskConfig`; the plugins call the
   same functions.
 
@@ -96,16 +102,16 @@ The `solana-payments-hosted` binary has exactly three modes:
 ```bash
 solana-payments-hosted migrate   # apply embedded SQL migrations
 solana-payments-hosted serve     # HTTP API for merchants, operators, checkout
-solana-payments-hosted worker    # devnet reconciliation loop; writes paid
+solana-payments-hosted worker    # configured-network reconciliation loop; writes paid
 ```
 
 `serve` and `worker` are separate units with separate PostgreSQL roles and
-environment files. The HTTP role cannot update invoice settlement columns or
+environment files. Both require the same `SOLANA_NETWORK` (`devnet` or
+`mainnet-beta`). The HTTP role cannot update invoice settlement columns or
 the reconciliation queue. The worker role cannot create invoices, API keys,
 wallets, memberships, or merchant/onboarding records. Both roles are non-superuser and cannot
-`BYPASSRLS`. The worker also calls `getGenesisHash` at startup and refuses to run
-unless the endpoint is Solana devnet; a misconfigured or non-devnet RPC URL stops
-the process.
+`BYPASSRLS`. The worker also calls `getGenesisHash` at startup and on each
+reconciliation attempt; an endpoint on a different cluster is refused.
 
 The Zoho Catalyst AppSail image in `deploy/catalyst/` runs `serve`, the local test
 IdP and Caddy. It also starts `worker` as a sibling process when
@@ -122,14 +128,23 @@ export DATABASE_URL='postgres://hosted_migrator:REPLACE_ME@127.0.0.1:5432/hosted
 
 # API (also set OIDC_ISSUER, OIDC_AUDIENCE and OIDC_JWKS_URL)
 export DATABASE_URL='postgres://hosted_runtime:REPLACE_ME@127.0.0.1:5432/hosted'
-export PAYMENT_ORIGIN='http://127.0.0.1:8080'
+export SOLANA_NETWORK='devnet'
+export FRONTEND_ORIGIN='http://127.0.0.1:8080'
 ./target/release/solana-payments-hosted serve
 
 # Worker
 export DATABASE_URL='postgres://hosted_worker:REPLACE_ME@127.0.0.1:5432/hosted'
+export SOLANA_NETWORK='devnet'
 export SOLANA_RPC_URL='https://api.devnet.solana.com'
 ./target/release/solana-payments-hosted worker
 ```
+
+For production, set `SOLANA_NETWORK=mainnet-beta` in both API and worker
+environments, use a dedicated database and a production-grade mainnet RPC
+provider, and configure the mainnet frontend template in
+[`web/config.mainnet.example.js`](web/config.mainnet.example.js). Use a managed
+OIDC provider; the local demo IdP and the bundled demo deployment script are not
+for production mainnet.
 
 The full environment contract and the grants for each role are in
 [`hosted/README.md`](hosted/README.md). The VPS deployment, including the API,
@@ -137,8 +152,14 @@ worker, and test-IdP systemd units, is in [`deploy/README.md`](deploy/README.md)
 
 ## The UI is `web/`
 
-`web/` is a static, hash-routed SPA. Caddy serves it from the same origin as the
-API, so a checkout link is:
+`web/` is a static, hash-routed SPA that can share an origin with the API or be
+hosted separately. Configure `apiBase`, OIDC endpoints, and the network in
+`web/config.js`; the API's `FRONTEND_ORIGIN` must exactly match the frontend
+origin and is also used to bind wallet proofs and checkout links. The backend
+allows browser API access only from that configured origin. For a separate
+frontend, configure the OIDC provider's callback URL and browser CORS policy too.
+
+Checkout links use the static frontend origin:
 
 ```
 https://<domain>/#/checkout/<capability-token>
@@ -174,19 +195,19 @@ These are intentionally not part of the current payment path:
 - `idp/` — a local **test** issuer for the demo deployment, not a production
   identity provider. A real OIDC provider is a drop-in replacement.
 
-Mainnet stays off until this devnet loop is the one described here, in
-`hosted/README.md`, and in `deploy/README.md`.
+The deployment-level profile prevents a request from selecting a different
+cluster. Keep devnet testing deployments separate from mainnet production
+deployments and databases.
 
 ## Trust boundaries
 
 - The API authenticates merchants, verifies wallet control, and stores immutable
   invoice terms.
-- The worker trusts a configured RPC endpoint only after checking the devnet
-  genesis hash; it reads `finalized` transactions and verifies the transfer
-  itself.
+- The worker checks the configured RPC endpoint's genesis hash, reads
+  `finalized` transactions, and verifies the transfer itself.
 - The plugins are read-only or unsigned proposals. They never hold keys.
-- A `solana:` URL does not switch wallet clusters. The customer must switch to
-  devnet manually.
+- A `solana:` URL does not switch wallet clusters. Customers must verify the
+  requested cluster in their wallet before approving.
 
 ## License
 

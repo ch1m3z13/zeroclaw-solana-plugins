@@ -9,7 +9,9 @@
 
   function checkoutPageLink(invoice) {
     const url = invoice.checkout_url || '';
-    const token = url.split('/v1/checkout/').pop() || url.split('/').pop();
+    const match = url.match(/(?:#\/checkout\/|\/v1\/checkout\/)([^/?#]+)/);
+    if (!match) return '';
+    const token = decodeURIComponent(match[1]);
     return location.origin + '/#/checkout/' + encodeURIComponent(token);
   }
 
@@ -25,10 +27,12 @@
 
   function invoicesSection(host, m) {
     const role = D.state.role || '';
+    const network = APP.networkInfo?.network || cfg.network;
+    const networkLabel = network === 'devnet' ? 'Devnet' : 'Mainnet';
     const canCreate = role === 'owner' || role === 'admin';
     const card = U.el('div', { class: 'card' },
-      U.el('h2', {}, U.el('span', { class: 'hicon' }, '🧾'), 'Devnet USDC invoices'),
-      U.el('p', { class: 'sub' }, 'Exact-amount devnet USDC invoices with a public checkout link. Each invoice expires in 30 minutes. The hosted reconciliation worker marks an invoice <code>paid</code> after it verifies a finalized devnet transfer; this UI only displays that status.'),
+      U.el('h2', {}, U.el('span', { class: 'hicon' }, '🧾'), networkLabel + ' USDC invoices'),
+      U.el('p', { class: 'sub' }, 'Exact-amount USDC invoices with a public checkout link. Each invoice expires in 30 minutes. The separate reconciliation worker verifies finalized transfers; this UI only displays the status returned by the API.'),
     );
     host.appendChild(card);
 
@@ -132,7 +136,9 @@
       details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Expires'), U.el('span', { class: 'v' }, U.fmtDate(inv.expires_at))));
       if (inv.solana_pay_url) details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'solana: URI'), U.el('span', { class: 'v' }, inv.solana_pay_url)));
       details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Checkout page'), U.el('span', { class: 'v' }, pageLink)));
-      details.appendChild(U.el('div', { class: 'callout warn', style: 'margin-top:10px' }, inv.warning || 'Devnet test only — settlement is verified by the hosted worker, not this UI.'));
+      details.appendChild(U.el('div', { class: 'callout warn', style: 'margin-top:10px' }, inv.warning || (inv.test_mode
+        ? 'Devnet test only — tokens have no financial value.'
+        : 'Mainnet uses real USDC with financial value. Verify every payment in your wallet before approving.')));
       const openBtn = U.el('button', { class: 'btn sm', style: 'margin-top:10px', text: 'Open checkout page' });
       openBtn.addEventListener('click', () => { location.hash = '#/checkout/' + encodeURIComponent(pageLink.split('/checkout/').pop()); });
       details.appendChild(openBtn);

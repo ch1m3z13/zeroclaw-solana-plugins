@@ -24,16 +24,15 @@ http:// {
 https://{$DOMAIN} {
 	encode gzip zstd
 
-	# SECURITY (devnet demo): the backend persists public checkout capability
-	# URLs in plaintext and they must never reach access logs. Caddy's console
-	# log below uses the default format which includes the URI, so for a
-	# production deployment you should drop the URI from logs (e.g. `log { visit
-	# del .request.uri }` on Caddy >= 2.6) or route /v1/checkout/* without
-	# logging. The backend already sets Cache-Control: no-store and
-	# Referrer-Policy: no-referrer on checkout responses.
+	# Checkout paths contain bearer capabilities. Remove the URI from access logs.
 	log {
 		output stdout
-		format console
+		format filter {
+			wrap console
+			fields {
+				request>uri delete
+			}
+		}
 	}
 
 	# --- API + health -> backend ---

@@ -1,8 +1,8 @@
-use crate::rpc::{RpcClient, Transport};
 use crate::risk::{assess_risk, RiskConfig};
+use crate::rpc::{RpcClient, Transport};
 use crate::types::{
-    ArcBalance, ChainId, Optimize, RankedRoute, RouteQuote, RouteRequest, RouteResult,
-    RouteStep, RouteStepKind, RiskAssessment, RiskScore,
+    ArcBalance, ChainId, Optimize, RankedRoute, RiskAssessment, RiskScore, RouteQuote,
+    RouteRequest, RouteResult, RouteStep, RouteStepKind,
 };
 
 /// Default Arc RPC base URL.
@@ -82,10 +82,7 @@ pub struct ArcClient {
 
 impl ArcClient {
     /// Construct for host tests with a `MockTransport`.
-    pub fn with_transport(
-        url: impl Into<String>,
-        transport: Box<dyn Transport>,
-    ) -> Self {
+    pub fn with_transport(url: impl Into<String>, transport: Box<dyn Transport>) -> Self {
         Self {
             rpc: RpcClient::with_transport(url.into(), None, transport),
             risk_config: RiskConfig::default(),
@@ -110,11 +107,7 @@ impl ArcClient {
     /// Send a JSON-RPC request as a raw string method call (avoiding `post_json`
     /// which is private — we use `get_account` + raw data plumbing instead).
     /// Fetch unified balances for `address` across `chains`.
-    pub fn unified_balance(
-        &self,
-        address: &str,
-        chains: &[ChainId],
-    ) -> RouteResult {
+    pub fn unified_balance(&self, address: &str, chains: &[ChainId]) -> RouteResult {
         let chain_strs: Vec<String> = chains.iter().map(|c| c.to_string()).collect();
         let body = UnifiedBalanceReq {
             address: address.into(),
@@ -269,9 +262,7 @@ impl ArcClient {
             };
         }
 
-        RouteResult::Ok {
-            routes: vec![best],
-        }
+        RouteResult::Ok { routes: vec![best] }
     }
 
     /// Derive the risk assessment for the Solana leg of `req`.
@@ -355,9 +346,7 @@ impl ArcClient {
 
 // ─── Parsing helpers ───────────────────────────────────────────────────────────
 
-fn resp_balances_from_value(
-    v: &serde_json::Value,
-) -> Option<Vec<ArcBalanceInner>> {
+fn resp_balances_from_value(v: &serde_json::Value) -> Option<Vec<ArcBalanceInner>> {
     if let Some(arr) = v.as_array() {
         return serde_json::from_value(serde_json::Value::Array(arr.clone())).ok();
     }
@@ -601,10 +590,7 @@ mod tests {
     // no_route_returned_when_empty
     #[test]
     fn no_route_returned_when_empty() {
-        let client = mock_for_arc(
-            "arc_quoteRoute",
-            serde_json::json!({ "routes": [] }),
-        );
+        let client = mock_for_arc("arc_quoteRoute", serde_json::json!({ "routes": [] }));
         let quote = RouteQuote {
             source_chain: "solana".into(),
             dest_chain: "ethereum".into(),

@@ -67,13 +67,14 @@ async fn run() -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .map_err(|_| "Cannot bind HTTP listener")?;
-    tracing::info!(address = %config.bind, "merchant server listening; devnet reconciliation requires the separate worker; mainnet disabled");
+    tracing::info!(address = %config.bind, network = config.network.as_str(), "merchant server listening; reconciliation requires the separate worker");
     let result = axum::serve(
         listener,
         router(AppState {
             store,
             auth,
-            payment_origin: config.payment_origin,
+            frontend_origin: config.frontend_origin,
+            network: config.network,
         }),
     )
     .with_graceful_shutdown(shutdown())
@@ -98,14 +99,15 @@ async fn run_worker() -> Result<(), String> {
     let store = ReconciliationStore::new(pool.clone());
     store.check_runtime_role().await?;
     let rpc = HttpRpc::new(&config.rpc_url)
-        .map_err(|_| "Invalid or unavailable devnet RPC configuration")?;
-    let worker = Reconciler::new(store, rpc);
+        .map_err(|_| "Invalid or unavailable Solana RPC configuration")?;
+    let worker = Reconciler::new(store, rpc, config.network);
     worker
         .check_network()
         .await
-        .map_err(|_| "RPC is unavailable or is not Solana devnet")?;
+        .map_err(|_| "RPC is unavailable or does not match SOLANA_NETWORK")?;
     tracing::info!(
-        "devnet reconciliation worker started; finalized transfers only, mainnet disabled"
+        network = config.network.as_str(),
+        "Solana reconciliation worker started; finalized transfers only"
     );
     let shutdown = shutdown();
     tokio::pin!(shutdown);

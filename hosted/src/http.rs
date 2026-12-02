@@ -1,7 +1,7 @@
 use axum::{
     error_handling::HandleErrorLayer,
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::Response,
     routing::{delete, get, post},
@@ -10,7 +10,9 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tower::{BoxError, ServiceBuilder};
+use tower_http::cors::CorsLayer;
 use uuid::Uuid;
+use zeroclaw_solana_core::network::SolanaNetwork;
 
 use crate::{
     auth::{bearer, Authenticator, Identity},
@@ -24,10 +26,25 @@ use crate::{
 pub struct AppState {
     pub store: Store,
     pub auth: Authenticator,
-    pub payment_origin: String,
+    pub frontend_origin: String,
+    pub network: SolanaNetwork,
 }
 
 pub fn router(state: AppState) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(
+            state
+                .frontend_origin
+                .parse::<HeaderValue>()
+                .expect("validated frontend origin"),
+        )
+        .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::HeaderName::from_static("idempotency-key"),
+        ])
+        .max_age(std::time::Duration::from_secs(600));
     Router::new()
         .route(
             "/health/live",
@@ -76,6 +93,7 @@ pub fn router(state: AppState) -> Router {
                 .concurrency_limit(128),
         )
         .layer(middleware::from_fn(security_headers))
+        .layer(cors)
         .with_state(state)
 }
 
@@ -101,9 +119,14 @@ async fn identity(state: &AppState, headers: &HeaderMap) -> Result<Identity, Api
 
 async fn ready(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     state.store.ready().await?;
-    Ok(Json(
-        json!({"status":"ok","milestone":"devnet_invoices","mainnet_payments_enabled":false}),
-    ))
+    Ok(Json(json!({
+        "status":"ok",
+        "milestone":"solana_usdc_invoices",
+        "network":state.network.as_str(),
+        "mint":state.network.usdc_mint(),
+        "decimals":zeroclaw_solana_core::amount::USDC_DECIMALS,
+        "test_mode":state.network.test_mode()
+    })))
 }
 
 #[derive(Deserialize)]
@@ -121,7 +144,7 @@ async fn create_merchant(
     let merchant = state.store.create_merchant(&caller, &input.name).await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"merchant":merchant,"mainnet_payments_enabled":false})),
+        Json(json!({"merchant":merchant,"network":state.network.as_str()})),
     ))
 }
 
@@ -150,7 +173,7 @@ async fn merchant(
     let caller = identity(&state, &headers).await?;
     let merchant = state.store.merchant(&caller, id).await?;
     Ok(Json(
-        json!({"merchant":merchant,"mainnet_payments_enabled":false}),
+        json!({"merchant":merchant,"network":state.network.as_str()}),
     ))
 }
 
@@ -162,7 +185,7 @@ async fn request_approval(
     let caller = identity(&state, &headers).await?;
     let merchant = state.store.request_approval(&caller, id).await?;
     Ok(Json(
-        json!({"merchant":merchant,"mainnet_payments_enabled":false}),
+        json!({"merchant":merchant,"network":state.network.as_str()}),
     ))
 }
 
@@ -215,7 +238,7 @@ async fn key_merchant(
 ) -> Result<Json<Value>, ApiError> {
     let (merchant, scope) = state.store.key_merchant(bearer(&headers)?).await?;
     Ok(Json(
-        json!({"merchant":merchant,"scope":scope,"mainnet_payments_enabled":false}),
+        json!({"merchant":merchant,"scope":scope,"network":state.network.as_str()}),
     ))
 }
 
@@ -249,7 +272,7 @@ async fn review(
         .review(&caller, id, input.decision, &input.note)
         .await?;
     Ok(Json(
-        json!({"merchant":merchant,"mainnet_payments_enabled":false}),
+        json!({"merchant":merchant,"network":state.network.as_str()}),
     ))
 }
 
@@ -274,11 +297,17 @@ async fn wallet_challenge(
     let caller = identity(&state, &headers).await?;
     let challenge = state
         .store
-        .create_wallet_challenge(&caller, &state.payment_origin, merchant, &input.address)
+        .create_wallet_challenge_on_network(
+            &caller,
+            &state.frontend_origin,
+            state.network,
+            merchant,
+            &input.address,
+        )
         .await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"challenge":challenge,"mainnet_payments_enabled":false})),
+        Json(json!({"challenge":challenge,"network":state.network.as_str()})),
     ))
 }
 
@@ -291,16 +320,17 @@ async fn verify_wallet(
     let caller = identity(&state, &headers).await?;
     let wallet = state
         .store
-        .verify_wallet(
+        .verify_wallet_on_network(
             &caller,
-            &state.payment_origin,
+            &state.frontend_origin,
+            state.network,
             merchant,
             challenge,
             &input.signature,
         )
         .await?;
     Ok(Json(
-        json!({"wallet":wallet,"mainnet_payments_enabled":false}),
+        json!({"wallet":wallet,"network":state.network.as_str()}),
     ))
 }
 
@@ -311,7 +341,10 @@ async fn wallets(
     Query(page): Query<Page>,
 ) -> Result<Json<Value>, ApiError> {
     let caller = identity(&state, &headers).await?;
-    let data = state.store.wallets(&caller, merchant, page.after).await?;
+    let data = state
+        .store
+        .wallets_on_network(&caller, state.network, merchant, page.after)
+        .await?;
     let next = (data.len() == 100).then(|| data.last().unwrap().id);
     Ok(Json(json!({"data":data,"next_cursor":next})))
 }
@@ -337,10 +370,11 @@ fn invoice_response(result: InvoiceCreation) -> (StatusCode, Json<Value>) {
     } else {
         StatusCode::OK
     };
+    let network = result.invoice.network.clone();
     (
         status,
         Json(
-            json!({"invoice":result.invoice,"idempotent_replay":!result.created,"mainnet_payments_enabled":false}),
+            json!({"invoice":result.invoice,"idempotent_replay":!result.created,"network":network}),
         ),
     )
 }
@@ -354,9 +388,10 @@ async fn create_invoice(
     let caller = identity(&state, &headers).await?;
     let result = state
         .store
-        .create_invoice(
+        .create_invoice_on_network(
             InvoiceActor::User(&caller, merchant),
-            &state.payment_origin,
+            &state.frontend_origin,
+            state.network,
             idempotency_key(&headers)?,
             input,
         )
@@ -373,7 +408,11 @@ async fn invoices(
     let caller = identity(&state, &headers).await?;
     let data = state
         .store
-        .invoices(InvoiceActor::User(&caller, merchant), page.after)
+        .invoices_on_network(
+            InvoiceActor::User(&caller, merchant),
+            state.network,
+            page.after,
+        )
         .await?;
     let next = (data.len() == 100).then(|| data.last().unwrap().id);
     Ok(Json(json!({"data":data,"next_cursor":next})))
@@ -387,10 +426,14 @@ async fn invoice(
     let caller = identity(&state, &headers).await?;
     let invoice = state
         .store
-        .invoice(InvoiceActor::User(&caller, merchant), invoice)
+        .invoice_on_network(
+            InvoiceActor::User(&caller, merchant),
+            state.network,
+            invoice,
+        )
         .await?;
     Ok(Json(
-        json!({"invoice":invoice,"mainnet_payments_enabled":false}),
+        json!({"invoice":invoice,"network":state.network.as_str()}),
     ))
 }
 
@@ -401,9 +444,10 @@ async fn key_create_invoice(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let result = state
         .store
-        .create_invoice(
+        .create_invoice_on_network(
             InvoiceActor::ApiKey(bearer(&headers)?),
-            &state.payment_origin,
+            &state.frontend_origin,
+            state.network,
             idempotency_key(&headers)?,
             input,
         )
@@ -418,7 +462,11 @@ async fn key_invoices(
 ) -> Result<Json<Value>, ApiError> {
     let data = state
         .store
-        .invoices(InvoiceActor::ApiKey(bearer(&headers)?), page.after)
+        .invoices_on_network(
+            InvoiceActor::ApiKey(bearer(&headers)?),
+            state.network,
+            page.after,
+        )
         .await?;
     let next = (data.len() == 100).then(|| data.last().unwrap().id);
     Ok(Json(json!({"data":data,"next_cursor":next})))
@@ -431,10 +479,10 @@ async fn key_invoice(
 ) -> Result<Json<Value>, ApiError> {
     let invoice = state
         .store
-        .invoice(InvoiceActor::ApiKey(bearer(&headers)?), id)
+        .invoice_on_network(InvoiceActor::ApiKey(bearer(&headers)?), state.network, id)
         .await?;
     Ok(Json(
-        json!({"invoice":invoice,"mainnet_payments_enabled":false}),
+        json!({"invoice":invoice,"network":state.network.as_str()}),
     ))
 }
 
@@ -442,10 +490,12 @@ async fn checkout(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let checkout = state.store.public_checkout(&token).await?;
-    Ok(Json(
-        json!({"checkout":checkout,"mainnet_payments_enabled":false}),
-    ))
+    let checkout = state
+        .store
+        .public_checkout_on_network(state.network, &token)
+        .await?;
+    let network = checkout.network.clone();
+    Ok(Json(json!({"checkout":checkout,"network":network})))
 }
 
 #[cfg(test)]
@@ -466,7 +516,8 @@ mod tests {
         router(AppState {
             store: Store::new(pool),
             auth: crate::auth::tests::authenticator(),
-            payment_origin: "https://pay.example".into(),
+            frontend_origin: "https://pay.example".into(),
+            network: SolanaNetwork::Devnet,
         })
     }
 
@@ -492,6 +543,45 @@ mod tests {
             serde_json::from_slice::<Value>(&body).unwrap(),
             json!({"status":"ok"})
         );
+    }
+
+    #[tokio::test]
+    async fn cors_allows_only_the_configured_frontend_origin() {
+        let response = app()
+            .oneshot(
+                Request::builder()
+                    .method(Method::OPTIONS)
+                    .uri("/v1/merchants")
+                    .header(header::ORIGIN, "https://pay.example")
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                    .header(
+                        header::ACCESS_CONTROL_REQUEST_HEADERS,
+                        "authorization,content-type,idempotency-key",
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            "https://pay.example"
+        );
+
+        let response = app()
+            .oneshot(
+                Request::builder()
+                    .uri("/health/live")
+                    .header(header::ORIGIN, "https://attacker.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        if let Some(origin) = response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN) {
+            assert_eq!(origin, "https://pay.example");
+        }
     }
 
     #[tokio::test]
@@ -539,7 +629,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn oversized_requests_are_rejected_and_mainnet_routes_are_not_exposed() {
+    async fn oversized_requests_are_rejected_and_network_routes_are_not_exposed() {
         let response = app()
             .oneshot(
                 Request::builder()
@@ -595,13 +685,12 @@ mod tests {
 
     #[sqlx::test(migrations = "./migrations")]
     #[ignore = "requires disposable PostgreSQL with database creation privileges"]
-    async fn http_onboarding_validates_signed_identities_and_keeps_payments_disabled(
-        pool: sqlx::PgPool,
-    ) {
+    async fn http_onboarding_validates_signed_identities_and_reports_network(pool: sqlx::PgPool) {
         let app = router(AppState {
             store: Store::new(pool),
             auth: crate::auth::tests::authenticator(),
-            payment_origin: "https://pay.example".into(),
+            frontend_origin: "https://pay.example".into(),
+            network: SolanaNetwork::Devnet,
         });
         let claims = crate::auth::tests::claims();
         let owner = crate::auth::tests::sign(&claims);
@@ -623,7 +712,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(created["merchant"]["status"], "draft");
-        assert_eq!(created["mainnet_payments_enabled"], false);
+        assert_eq!(created["network"], "devnet");
         let id = created["merchant"]["id"].as_str().unwrap();
         let path = format!("/v1/merchants/{id}");
         assert_eq!(
@@ -653,7 +742,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(reviewed["merchant"]["status"], "approved");
-        assert_eq!(reviewed["mainnet_payments_enabled"], false);
+        assert_eq!(reviewed["network"], "devnet");
         let (status, issued) = call(
             &app,
             "POST",
@@ -668,7 +757,7 @@ mod tests {
         let (status, bound) = call(&app, "GET", "/v1/merchant", key, None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(bound["merchant"]["id"], id);
-        assert_eq!(bound["mainnet_payments_enabled"], false);
+        assert_eq!(bound["network"], "devnet");
         assert_eq!(
             call(&app, "GET", "/v1/merchants", key, None).await.0,
             StatusCode::UNAUTHORIZED

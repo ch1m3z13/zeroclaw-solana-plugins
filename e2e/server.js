@@ -83,7 +83,10 @@ const server = http.createServer(async (req, res) => {
 
     if (path_.startsWith('/oidc/')) return await proxyOidc(req, res);
     if (path_ === '/health/live') return json(res, 200, { status: 'ok' });
-    if (path_ === '/health/ready') return json(res, 200, { status: 'ok', milestone: 'devnet_invoices', mainnet_payments_enabled: false });
+    if (path_ === '/health/ready') return json(res, 200, {
+      status: 'ok', milestone: 'solana_usdc_invoices', network: 'devnet',
+      mint: invoices.MINT, decimals: invoices.DECIMALS, test_mode: true,
+    });
 
     if (!path_.startsWith('/v1/')) return serveStatic(req, res);
 
@@ -97,7 +100,7 @@ const server = http.createServer(async (req, res) => {
       const idt = await auth(req); if (!idt.operator) throw err(403, 'operator only');
       const body = await readBody(req);
       const m = store.reviewMerchant(decodeURIComponent(mch[1]), idt.sub, body.decision, body.note);
-      return json(res, 200, { merchant: pub(m), mainnet_payments_enabled: false });
+      return json(res, 200, { merchant: pub(m), network: 'devnet' });
     }
     if (path_ === '/v1/operator/merchants' && method === 'GET') {
       const idt = await auth(req); if (!idt.operator) throw err(403, 'operator only');
@@ -111,11 +114,11 @@ const server = http.createServer(async (req, res) => {
     if (path_ === '/v1/merchants' && method === 'POST') {
       const body = await readBody(req);
       const m = store.createMerchant(String(body.name || '').trim(), idt.sub);
-      return json(res, 201, { merchant: pub(m), mainnet_payments_enabled: false });
+      return json(res, 201, { merchant: pub(m), network: 'devnet' });
     }
 
     mch = path_.match(/^\/v1\/merchants\/([^/]+)\/approval$/);
-    if (mch && method === 'POST') { const m = store.requestApproval(decodeURIComponent(mch[1]), idt.sub); return json(res, 200, { merchant: pub(m), mainnet_payments_enabled: false }); }
+    if (mch && method === 'POST') { const m = store.requestApproval(decodeURIComponent(mch[1]), idt.sub); return json(res, 200, { merchant: pub(m), network: 'devnet' }); }
 
     mch = path_.match(/^\/v1\/merchants\/([^/]+)\/wallets$/);
     if (mch && method === 'GET') return json(res, 200, { data: store.listWallets(decodeURIComponent(mch[1])), next_cursor: null });
@@ -124,13 +127,13 @@ const server = http.createServer(async (req, res) => {
     if (mch && method === 'POST') {
       const body = await readBody(req);
       const c = store.createChallenge(decodeURIComponent(mch[1]), idt.sub, body.address);
-      return json(res, 201, { challenge: c, mainnet_payments_enabled: false });
+      return json(res, 201, { challenge: c, network: 'devnet' });
     }
     mch = path_.match(/^\/v1\/merchants\/([^/]+)\/wallet-challenges\/([^/]+)\/verify$/);
     if (mch && method === 'POST') {
       const body = await readBody(req);
       const w = store.verifyChallenge(decodeURIComponent(mch[1]), decodeURIComponent(mch[2]), idt.sub, body.signature);
-      return json(res, 200, { wallet: w, mainnet_payments_enabled: false });
+      return json(res, 200, { wallet: w, network: 'devnet' });
     }
 
     mch = path_.match(/^\/v1\/merchants\/([^/]+)\/api-keys$/);

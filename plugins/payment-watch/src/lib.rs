@@ -15,11 +15,11 @@ mod component {
     use crate::watch::watch_payment;
     use exports::zeroclaw::plugin::plugin_info::Guest as PluginInfo;
     use exports::zeroclaw::plugin::tool::{Guest as Tool, ToolResult};
-    use zeroclaw_solana_core::types::WatchResult;
     use zeroclaw::plugin::logging::{
         log_record, LogLevel, PluginAction, PluginEvent, PluginOutcome,
     };
     use zeroclaw::plugin::types::JsonString;
+    use zeroclaw_solana_core::types::WatchResult;
 
     struct PaymentWatch;
 
@@ -92,7 +92,11 @@ mod component {
             let parsed: ExecuteArgs = match serde_json::from_str(&args) {
                 Ok(a) => a,
                 Err(e) => {
-                    emit(PluginAction::Fail, PluginOutcome::Failure, "invalid arguments");
+                    emit(
+                        PluginAction::Fail,
+                        PluginOutcome::Failure,
+                        "invalid arguments",
+                    );
                     return Ok(ToolResult {
                         success: false,
                         output: String::new(),
@@ -109,18 +113,27 @@ mod component {
                 &parsed.config,
             );
 
-            let output = serde_json::to_string(&result)
-                .unwrap_or_else(|_| "{\"status\":\"error\",\"message\":\"serialization failed\"}".to_string());
+            let output = serde_json::to_string(&result).unwrap_or_else(|_| {
+                "{\"status\":\"error\",\"message\":\"serialization failed\"}".to_string()
+            });
 
             match &result {
                 WatchResult::Paid { .. } => {
-                    emit(PluginAction::Complete, PluginOutcome::Success, "payment detected");
+                    emit(
+                        PluginAction::Complete,
+                        PluginOutcome::Success,
+                        "payment detected",
+                    );
                 }
                 WatchResult::Watching { .. } => {
                     emit(PluginAction::Read, PluginOutcome::Success, "still watching");
                 }
                 WatchResult::Timeout { .. } => {
-                    emit(PluginAction::Timeout, PluginOutcome::Failure, "watch timeout");
+                    emit(
+                        PluginAction::Timeout,
+                        PluginOutcome::Failure,
+                        "watch timeout",
+                    );
                 }
                 WatchResult::Error { .. } => {
                     emit(PluginAction::Fail, PluginOutcome::Failure, "watch error");

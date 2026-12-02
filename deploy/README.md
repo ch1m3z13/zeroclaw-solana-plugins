@@ -1,11 +1,12 @@
-# Deployment: hosted devnet invoices
+# Deployment: hosted devnet demo
 
 Deploys the payment product to one VPS: the Rust API, the reconciliation worker,
 the static SPA, and a local **test** OIDC issuer behind Caddy.
 
-**Devnet only. Test USDC has no monetary value. Mainnet is disabled.** The worker
-must run for an invoice to become `paid`; stopping it leaves invoices `pending`
-or `expired`.
+This script and local IdP are for a **devnet demo only**. Devnet USDC has no
+monetary value. Mainnet is supported by the service's network profile, but this
+script is not a production mainnet deployment. The worker must run for an
+invoice to become `paid`; stopping it leaves invoices `pending` or `expired`.
 
 ## What runs on the VPS
 
@@ -27,9 +28,9 @@ but use different database logins:
   events; update the lease queue; update only
   `invoices(status, payment_receipt, payment_review_required)`.
 
-Both are `NOSUPERUSER NOBYPASSRLS`. The worker checks the devnet genesis hash at
-startup and on every reconciliation attempt; a non-devnet `SOLANA_RPC_URL` makes
-it exit instead of settling.
+Both are `NOSUPERUSER NOBYPASSRLS`. API and worker use the same explicit
+`SOLANA_NETWORK`; the worker checks the configured genesis hash at startup and on
+every reconciliation attempt.
 
 The OIDC issuer in `idp/` is a local test issuer, not a production IdP. It
 generates an in-memory RSA keypair and serves demo Owner/Operator identities.
@@ -42,7 +43,7 @@ generates an in-memory RSA keypair and serves demo Owner/Operator identities.
 3. Nothing else: `deploy.sh` installs Caddy, PostgreSQL, Node and openssl.
 
 Outbound network access must allow `https://api.devnet.solana.com` (or the devnet
-RPC URL you put in `env.worker`). No mainnet endpoint is used.
+RPC URL you put in `env.worker`).
 
 ## Build and stage
 
@@ -113,8 +114,7 @@ curl -s https://pay.example.com/oidc/jwks.json | head
 ```
 
 The worker log must contain a successful devnet startup line. If it says the
-network is wrong, fix `SOLANA_RPC_URL`; do not bypass the check. The worker is not
-supposed to run against mainnet.
+network is wrong, fix `SOLANA_RPC_URL`; do not bypass the check.
 
 Then open `https://pay.example.com` in a browser:
 
@@ -142,13 +142,14 @@ The same `deploy/catalyst/` image can host the full product on Catalyst:
   then starts `worker` as a sibling process and includes it in the monitor loop.
 - Never set `WORKER_DATABASE_URL` to the API `DATABASE_URL`: the worker's
   startup grant check rejects a role with table-level invoice or evidence UPDATE.
-- `SOLANA_RPC_URL` must be devnet; `WORKER_POLL_MS` is optional.
+- `SOLANA_NETWORK` and `SOLANA_RPC_URL` must be the same profile; `WORKER_POLL_MS`
+  is optional.
 - If `WORKER_DATABASE_URL` is unset the image is API/SPA-only and will never mark
   an invoice `paid`. That is a deliberate fallback, not a settlement mode.
 - AppSail may run more than one instance. Each starts a reconciler; the
   `FOR UPDATE SKIP LOCKED` lease means only one settles a given job.
 - Confirm the worker in AppSail application logs:
-  `devnet reconciliation worker started; finalized transfers only, mainnet disabled`.
+  `Solana reconciliation worker started; finalized transfers only`.
   A 502 from the edge can be a cold-start race; retry after the backend binds.
 
 The Catalyst deployment in this repository is stored through the Catalyst API,
@@ -185,8 +186,8 @@ worker database password. There is no hot reload.
 
 ## Security notes
 
-- **Test tokens only.** Devnet USDC has no monetary value. Mainnet is disabled for
-  every approval state.
+- **This deployment is devnet only.** Devnet USDC has no monetary value. The
+  mainnet profile requires a separate production deployment.
 - **The checkout URL is a capability.** The backend stores it in plaintext in
   PostgreSQL so invoice reads and idempotent retries are stable. Do not put it in
   logs, analytics, or referrers. The Caddy note about redacting `/v1/checkout/*`
@@ -201,11 +202,32 @@ worker database password. There is no hot reload.
 - `.db-passwords` is root-only (`0600`). `env.backend`, `env.worker`, and
   `env.idp` are `0600` and owned by `solanapay`. Do not commit them.
 
+## Production mainnet deployment
+
+The automated `deploy.sh` flow above deliberately installs the demo IdP and
+devnet templates. Do not use it as-is for real funds. For a production deployment:
+
+- use the mainnet templates `env.backend.mainnet.example` and
+  `env.worker.mainnet.example` with `SOLANA_NETWORK=mainnet-beta` in both API and
+  worker environments;
+- use a dedicated database and managed OIDC provider; do not deploy `idp/`;
+- use a production-grade mainnet RPC provider and monitor worker health,
+  reconciliation backlog, and payment-review cases;
+- apply migrations as an owner, then grant the separate least-privilege
+  `hosted_runtime` and `hosted_worker` roles as described in `hosted/README.md`;
+- deploy `web/` as a static site independently from the API. Configure
+  `web/config.js` using `web/config.mainnet.example.js`, register the frontend
+  callback at the OIDC provider, set API `FRONTEND_ORIGIN` to the exact static
+  site origin, and configure provider-side token endpoint CORS;
+- redact checkout paths/tokens from all API, proxy, CDN, and browser telemetry.
+
+The worker refuses RPC endpoints whose genesis hash does not match the selected
+profile. The frontend displays a real-funds warning on mainnet checkout; customers
+must still confirm the network, amount, and recipient in their wallet.
+
 ## Parked, not deployed
 
-The units start the invoice product only. These are not part of the deployment:
-
-- mainnet settlement or a mainnet toggle;
+The demo units start the invoice product only. These are not part of the deployment:
 - `plugins/payment-watch` as a settlement source (the worker is the only one);
 - `plugins/arc-pay-router` / multi-chain routing;
 - Squads execution;

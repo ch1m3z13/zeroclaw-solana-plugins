@@ -9,7 +9,9 @@ use zeroclaw_solana_core::types::{ConfigSection, WatchResult};
 /// `parse_transfer` (private). We test the public `watch_payment` via a mock
 /// transport injected through a thin wrapper, plus the pure error path.
 
-fn mock_rpc(handler: impl Fn(&str, Option<&str>, &[u8]) -> Result<Vec<u8>, String> + 'static) -> RpcClient {
+fn mock_rpc(
+    handler: impl Fn(&str, Option<&str>, &[u8]) -> Result<Vec<u8>, String> + 'static,
+) -> RpcClient {
     RpcClient::with_transport(
         "http://mock".into(),
         None,
@@ -64,7 +66,9 @@ fn watch_detects_paid_via_mock_rpc() {
         if let Ok(Some(tx)) = rpc.get_transaction(sig) {
             // replicate parse_transfer inline (it is private)
             let msg = tx.get("transaction").and_then(|t| t.get("message"));
-            let ixs = msg.and_then(|m| m.get("instructions")).and_then(|i| i.as_array());
+            let ixs = msg
+                .and_then(|m| m.get("instructions"))
+                .and_then(|i| i.as_array());
             if let Some(ixs) = ixs {
                 for ix in ixs {
                     if let Some(p) = ix.get("parsed") {
@@ -77,9 +81,7 @@ fn watch_detects_paid_via_mock_rpc() {
                                 .and_then(|a| a.get("uiAmount"))
                                 .and_then(|a| a.as_f64())
                                 .unwrap_or(0.0) as u64;
-                            if mint == "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-                                && amt >= 25
-                            {
+                            if mint == "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" && amt >= 25 {
                                 matched = Some((mint.to_string(), amt));
                             }
                         }

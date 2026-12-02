@@ -2,7 +2,7 @@
 
 ZeroClaw WIT tool plugin: generate Solana Pay transfer-request URLs with built-in token risk checking.
 
-This plugin is an optional **agent adapter**. The product's payment path is the hosted devnet invoice in
+This plugin is an optional **agent adapter**. The product's payment path is the hosted network-profiled USDC invoice in
 [`hosted/`](../../hosted/README.md); this adapter only builds an unsigned proposal and never declares an
 invoice paid. The URL format and amount handling come from the shared `core` crate.
 
