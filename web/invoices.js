@@ -19,12 +19,16 @@
     return null;
   }
 
+  function statusClass(status) {
+    return status === 'pending' ? 'pending-pay' : status;
+  }
+
   function invoicesSection(host, m) {
     const role = D.state.role || '';
     const canCreate = role === 'owner' || role === 'admin';
     const card = U.el('div', { class: 'card' },
       U.el('h2', {}, U.el('span', { class: 'hicon' }, '🧾'), 'Devnet USDC invoices'),
-      U.el('p', { class: 'sub' }, 'Exact-amount devnet USDC invoices with a public checkout link. Each invoice expires in 30 minutes. No payment is ever confirmed and there is no <code>paid</code> status.'),
+      U.el('p', { class: 'sub' }, 'Exact-amount devnet USDC invoices with a public checkout link. Each invoice expires in 30 minutes. The hosted reconciliation worker marks an invoice <code>paid</code> after it verifies a finalized devnet transfer; this UI only displays that status.'),
     );
     host.appendChild(card);
 
@@ -111,7 +115,7 @@
         U.el('div', { class: 'grow' },
           U.el('div', { class: 'mrow' },
             U.el('strong', { text: U.fmtMoney(inv.amount) + ' USDC' }),
-            U.el('span', { class: 'status ' + (inv.status === 'expired' ? 'expired' : 'pending-pay') }, inv.status),
+            U.el('span', { class: 'status ' + statusClass(inv.status) }, inv.status),
           ),
           U.el('div', { class: 'muted small', style: 'margin-top:3px' }, (inv.description ? '“' + inv.description + '” · ' : '') + 'created ' + U.fmtDate(inv.created_at)),
         ),
@@ -128,7 +132,7 @@
       details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Expires'), U.el('span', { class: 'v' }, U.fmtDate(inv.expires_at))));
       if (inv.solana_pay_url) details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'solana: URI'), U.el('span', { class: 'v' }, inv.solana_pay_url)));
       details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Checkout page'), U.el('span', { class: 'v' }, pageLink)));
-      details.appendChild(U.el('div', { class: 'callout warn', style: 'margin-top:10px' }, inv.warning || 'Devnet test only — no settlement verification.'));
+      details.appendChild(U.el('div', { class: 'callout warn', style: 'margin-top:10px' }, inv.warning || 'Devnet test only — settlement is verified by the hosted worker, not this UI.'));
       const openBtn = U.el('button', { class: 'btn sm', style: 'margin-top:10px', text: 'Open checkout page' });
       openBtn.addEventListener('click', () => { location.hash = '#/checkout/' + encodeURIComponent(pageLink.split('/checkout/').pop()); });
       details.appendChild(openBtn);

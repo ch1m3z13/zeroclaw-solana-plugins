@@ -1,4 +1,7 @@
-# Catalyst AppSail image: Caddy + Rust backend + dev OIDC IdP + static SPA.
+# Catalyst AppSail image: Caddy + Rust API + dev OIDC IdP + static SPA, with an
+# optional reconciliation worker started when WORKER_DATABASE_URL is set.
+# The worker must use its own hosted_worker database role and a devnet RPC URL;
+# without it invoices never reach `paid`. Mainnet is disabled.
 # Everything runs inside one container behind Caddy on :8080 (plain HTTP;
 # Catalyst terminates TLS at the edge).
 FROM node:20-bookworm-slim

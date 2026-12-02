@@ -1,5 +1,15 @@
 # payment-watch
 
+> **PARKED — not the settlement path.** This plugin is kept for agent experiments, but it is not a
+> payment product and must not be used to decide whether an invoice was paid. It polls a bounded
+> window of recent signatures on a possibly untrusted RPC endpoint. The hosted reconciliation
+> worker is the only settlement path: it checks the devnet genesis hash, finalized commitment,
+> reference, mint, recipient, amount and block time, then persists the evidence in PostgreSQL.
+> To ask "was this invoice paid?", read the hosted invoice (or its public checkout status), not
+> this watcher.
+
+## payment-watch
+
 ZeroClaw WIT tool plugin: watch an address for expected SPL token payments and report when they land.
 
 ## What it does

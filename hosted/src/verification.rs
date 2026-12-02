@@ -7,7 +7,7 @@ use serde_json::Value;
 
 const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const DEVNET_USDC: &str = zeroclaw_solana_core::risk::DEVNET_USDC_MINT;
-const DECIMALS: u8 = 6;
+const DECIMALS: u8 = zeroclaw_solana_core::amount::USDC_DECIMALS;
 // All standard SPL Token instruction payloads fit comfortably within this bound.
 const MAX_INSTRUCTION_DATA: usize = 2048;
 

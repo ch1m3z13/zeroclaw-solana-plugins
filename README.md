@@ -1,173 +1,194 @@
 # Solana Payments
 
-**Non-custodial Solana payment tooling, evolving into a standalone hosted platform for multiple merchants.**
+Non-custodial Solana payment tooling: a hosted devnet invoice service built on a
+shared, testable rule library, plus optional ZeroClaw agent adapters.
 
-## Hosted platform: devnet wallets and invoices
+**Devnet only. Test USDC has no monetary value. Mainnet remains disabled.** The
+hosted invoice is the payment product. Only the hosted reconciliation worker
+can mark an invoice `paid`.
 
-The standalone API-only Rust/PostgreSQL backend in [`hosted/`](hosted/README.md)
-now includes owner-signed receiving-wallet proofs, exact-amount devnet USDC
-invoices with idempotent creation, scoped API-key access, and public **JSON
-checkout, not a UI**. Managed OIDC onboarding, independent operator approval,
-forced tenant RLS, and transactional audit events remain in place.
+## The one payment path
 
-**Mainnet remains disabled in every approval state.** Nonsuspended merchants can
-create devnet invoices in any approval state after verifying a default wallet.
-The fixed devnet allowlist is not live mint/RPC risk assessment; test tokens have
-no monetary value. There is no dashboard, wallet UI, settlement worker, payment
-verification, or `paid` status: invoices only render `pending` → `expired`.
-No signing keys are collected. Existing deployments need `PAYMENT_ORIGIN`,
-migrations `0002`/`0003`, and additional restricted runtime grants. Start with the
-[setup and interface guide](hosted/README.md) and [configuration template](hosted/config.example).
+1. A merchant verifies a devnet receiving wallet by signing a literal message.
+2. The hosted API creates a 30-minute, exact-amount devnet USDC invoice. The
+   `solana:` checkout URL is built by `core::pay`, not by the API layer.
+3. The SPA in `web/` renders the public checkout JSON and the QR code.
+4. The customer pays on devnet. The wallet must be switched to devnet manually.
+5. The hosted worker scans the invoice reference on a trusted devnet RPC
+   endpoint. It requires the devnet genesis hash and `finalized` commitment level,
+   then verifies the reference, mint, recipient, amount, slot, block time, and
+   transfer itself from the transaction.
+6. The worker writes `payment_observations` and settles the invoice:
+   - on-time full payment -> `paid`, with a retained receipt;
+   - overpayment -> `paid` plus `payment_review_required`;
+   - late payment on an unpaid invoice -> `review_required`;
+   - a payment after settlement -> stays `paid`, sets the review flag, and keeps
+     the first receipt;
+   - underpayment -> the observation is stored as evidence; the invoice stays `pending`.
+7. `GET /v1/checkout/{token}` and the merchant invoice API return that stored
+   status. The SPA only displays it; it never infers settlement.
 
-## Existing ZeroClaw integrations
+**The worker must be running for `paid` to happen.** Without it, invoices stay
+`pending` until they expire. There is no inline payment detection in `serve` and
+no wallet-side confirmation that can substitute for the worker.
 
-The four WASM plugins for the [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw)
-AI agent runtime remain available as integrations, not a requirement for the hosted
-backend. They use a shared Rust core and return read-only results or unsigned
-payment artifacts.
+## Repository map
 
-Originally built for the [Solana Foundation Nigeria Grants](https://superteam.fun/earn/grants/solana-foundation-nigeria-grants/)
-(Superteam Nigeria), advancing **Payments** (Solana Pay P2P + commerce) and
-**Developer Tooling**.
+| Path | Role |
+| --- | --- |
+| `core/` | Pure Rust rules: exact amounts, mint decoding, risk scoring, Solana Pay URL construction, plugin RPC transport |
+| `hosted/` | The payment product: Axum API, PostgreSQL schema/RLS, invoice storage, devnet RPC client, verification, reconciliation worker |
+| `web/` | Static, hash-routed SPA: login, merchant dashboard, wallet, API keys, invoices, public checkout |
+| `deploy/` | VPS deployment: Caddy, PostgreSQL roles, systemd units for API + worker + local test IdP |
+| `idp/` | Local **test** OIDC issuer for the demo deployment. Not a production IdP |
+| `plugins/` | Optional ZeroClaw agent adapters. They call `core`; they do not settle invoices |
+| `e2e/` | Local scripts for the API/UI flow |
 
-## Why this matters
+Settlement lives in `hosted/src/chain.rs` (bounded RPC transport) and
+`hosted/src/verification.rs` (pure transaction verification). `core/src/rpc.rs`
+is the plugin transport. They are separate today; merging them is a later
+cleanup, not part of the payment contract.
 
-AI agents are starting to move money. The default is dangerous: an agent that can
-sign transactions can be prompted into sending funds to a scam token, a drained wallet,
-or a malicious contract. This project is a **payment safety layer** that sits between
-the agent and the chain:
+## One rule library
 
-- **Token-risk assessment.** Tokens are scored green/amber/red from available on-chain
-  and external data (mint authority, freeze authority, Token-2022 extensions, holder
-  concentration, LP status). These heuristics are not a guarantee of token safety.
-- **The agent never holds the keys.** Plugins return *unsigned proposals* only. A human or a
-  Squads multisig disposes. Custody stays T1 — "the agent proposes, the multisig disposes."
-- **Safety work remains.** The legacy payment plugin permits disabling its risk check,
-  some risk lookups fall back to defaults, and the watcher is not production-grade
-  settlement verification. The hosted backend does not expose these legacy payment
-  operations; payment correctness and trusted policy enforcement must be completed
-  before live payments are enabled.
+Hosted code depends on `zeroclaw-solana-core` and does not re-implement payment
+rules:
 
-## The four plugins
+- Amounts: `core::amount::ExactAmount` (positive `u64` base units, 6 USDC
+  decimals, strict decimal strings, no floating point).
+- Solana Pay URL: `core::pay::transfer_request_url`, called from
+  `hosted/src/invoice.rs`.
+- Devnet mint policy: `core::risk::DEVNET_USDC_MINT` and
+  `core::risk::accept_hosted_devnet_mint`. This is an explicit allowlist
+  exception in the scorer, not a live mainnet risk verdict.
+- Risk scoring: `core::risk::assess_risk` / `RiskConfig`; the plugins call the
+  same functions.
 
-| Plugin | Tier | What it does |
-|--------|------|-------------|
-| [`token-risk-check`](plugins/token-risk-check/) | T0 | Check SPL token risk from on-chain data |
-| [`solana-pay-request`](plugins/solana-pay-request/) | T1 | Generate Solana Pay URLs, gated on risk |
-| [`payment-watch`](plugins/payment-watch/) | T0 | Watch an address for expected payments |
-| [`arc-pay-router`](plugins/arc-pay-router/) | T1 | Propose multi-chain routes via Arc (Solana ↔ EVM) |
+The `solana-pay-request` plugin always runs its risk gate. There is no
+`risk_check_enabled` switch, no skip parameter, and no host setting that
+disables it. An RPC failure refuses to issue a URL.
 
-## Target workflow: a risk-checked payment terminal
-
-1. DM your agent *"charge table 4 for 25 USDC"*
-2. `solana-pay-request` calls `token-risk-check` on USDC → green
-3. A QR code appears in chat with a `solana:` URL
-4. Customer scans → their wallet builds the tx with a fresh blockhash → pays
-5. `payment-watch` detects the payment → agent confirms: *"Invoice #412 paid"*
-
-`arc-pay-router` extends this to multi-chain: route SOL on Solana to USDC on Ethereum
-through Arc's unified balance + quote API, still gated by the same risk engine on the
-Solana leg and still T1 (propose-only).
-
-## Architecture
-
-```
-hosted/                  # API-only Axum/PostgreSQL devnet invoice backend
-├── src/                 # OIDC, onboarding, wallet proofs, invoices, JSON checkout
-├── migrations/          # Schema + forced tenant RLS + immutable invoice snapshots
-└── tests/               # Isolation, onboarding, wallet and invoice lifecycle tests
-
-core/                    # Shared Rust primitives
-├── amount.rs           # Exact decimal-string / integer-base-unit amounts
-├── rpc.rs              # Pluggable RPC; optional native HTTP, waki on wasm
-├── mint.rs             # SPL Token + Token-2022 TLV decoding
-├── risk.rs             # Risk scoring engine (green/amber/red)
-├── pay.rs              # Solana Pay URL construction
-├── tx.rs               # Transaction assembly
-├── encoding.rs         # bs58/base64 helpers
-├── accounts.rs         # ATA derivation + pubkey validation
-├── arc.rs              # Arc multi-chain client (new in this grant cycle)
-└── types.rs            # Shared types
-
-plugins/
-├── token-risk-check/   # T0 — reads on-chain data, returns risk
-├── solana-pay-request/ # T1 — generates solana: URL, gates on risk
-├── payment-watch/      # T0 — polls for payment confirmation
-└── arc-pay-router/     # T1 — multi-chain route proposal via Arc
-```
-
-Each plugin follows the `redact-text` reference layout:
-```
-src/[domain].rs    # pure logic, no wasm deps — host-testable
-src/lib.rs         # thin #[cfg(target_family = "wasm")] shim
-tests/             # host-run integration tests
-manifest.toml      # name, version, wasm_path, capabilities, permissions
-README.md          # what it does, config keys, custody tier, threat model
-```
-
-## Build & test
+## Build and test
 
 ```bash
-# Run from the repository root. Dependencies must be downloaded on first use.
-# Normal host tests need no WASM toolchain, live RPC, or PostgreSQL.
+cargo build --release -p solana-payments-hosted --locked
 cargo test --workspace --locked
-
-# Native HTTP transport tests use local HTTP fixtures, not live RPC.
 cargo test -p zeroclaw-solana-core --features native-http --locked
-
-# PostgreSQL tests require a disposable test administrator connection.
-# See hosted/README.md for DATABASE_URL and privilege requirements.
-cargo test -p solana-payments-hosted --locked -- --ignored
-
-# WASM components
-rustup target add wasm32-wasip2
-cargo build -p <plugin> --target wasm32-wasip2 --release --locked
-
-# Build every plugin component (one invocation each — see note below)
-for p in token-risk-check solana-pay-request payment-watch arc-pay-router; do
-  cargo build -p "$p" --target wasm32-wasip2 --release --locked
-done
 ```
 
-CI runs workspace tests, native HTTP tests, PostgreSQL-backed onboarding tests, and a
-wasm-component build job that compiles all four plugins (see `.github/workflows/ci.yml`).
-The root workspace lockfile is tracked.
+PostgreSQL-backed tests are ignored by default and need a disposable database
+with role-creation privileges. See [`hosted/README.md`](hosted/README.md).
 
-## Custody design
+WASM plugin components, if you are working on the adapters:
 
-| Tier | Plugins | What | Why safe |
-|------|---------|------|----------|
-| **T0** | token-risk-check, payment-watch | Read-only | No keys, no signing, no fund movement |
-| **T1** | solana-pay-request, arc-pay-router | Build URL / propose route | Returns unsigned artifact only — wallet/multisig signs |
+```bash
+rustup target add wasm32-wasip2
+cargo build -p token-risk-check --target wasm32-wasip2 --release --locked
+```
 
-T2 (sign and submit) is intentionally not implemented. The best pattern is
-"the agent proposes, a Squads multisig disposes."
+Build each component in its own `cargo build -p` invocation. A combined build
+unifies features and fails with a duplicate `execute` symbol.
 
-## Open source
+## Running the hosted service
 
-MIT licensed. This project is being developed in the open as part of the
-Solana Foundation Nigeria Grants program. See [GRANT.md](GRANT.md) for the
-milestone plan and funding use.
+The `solana-payments-hosted` binary has exactly three modes:
 
-## What fought us on wasm32-wasip2
+```bash
+solana-payments-hosted migrate   # apply embedded SQL migrations
+solana-payments-hosted serve     # HTTP API for merchants, operators, checkout
+solana-payments-hosted worker    # devnet reconciliation loop; writes paid
+```
 
-- `solana-sdk` / `solana-client` won't compile for wasm32-wasip2 inside a WIT component.
-- Used `waki` (blocking `wasi:http`) + `serde_json` + `bs58` instead. No `solana-sdk`
-  dependency at all — mint decoding and transaction assembly are hand-rolled from raw
-  on-chain bytes.
-- Token-2022 TLV parsing hand-rolled (spl-token-2022 won't compile clean for wasm).
-- `RpcClient::new` uses `waki` on WASM and a bounded, redirect-disabled HTTP client
-  on native builds with the `native-http` feature. Without that feature native
-  callers must inject a transport via `RpcClient::with_transport`.
-- The native HTTP client is blocking; call it from blocking code, not directly on
-  an async executor thread.
-- Build plugin components **one `cargo build -p` at a time**. A combined
-  `cargo build -p token-risk-check -p solana-pay-request` unifies features across the
-  dependency graph, re-enabling `token-risk-check`'s default `component` feature where
-  `solana-pay-request` depends on it with `default-features = false`, and the link fails
-  with `duplicate symbol: zeroclaw:plugin/tool@0.1.0#execute`. Host tests never catch this
-  because the shims are behind `#[cfg(target_family = "wasm")]`.
+`serve` and `worker` are separate units with separate PostgreSQL roles and
+environment files. The HTTP role cannot update invoice settlement columns or
+the reconciliation queue. The worker role cannot create invoices, API keys,
+wallets, memberships, or merchant/onboarding records. Both roles are non-superuser and cannot
+`BYPASSRLS`. The worker also calls `getGenesisHash` at startup and refuses to run
+unless the endpoint is Solana devnet; a misconfigured or non-devnet RPC URL stops
+the process.
+
+The Zoho Catalyst AppSail image in `deploy/catalyst/` runs `serve`, the local test
+IdP and Caddy. It also starts `worker` as a sibling process when
+`WORKER_DATABASE_URL` is set. That URL must use the `hosted_worker` role; never give
+it the API `DATABASE_URL`, whose table-level invoice/evidence UPDATE makes the
+worker refuse to start.
+
+Local sequence (replace `REPLACE_ME` with the role passwords):
+
+```bash
+cargo build --release -p solana-payments-hosted --locked
+export DATABASE_URL='postgres://hosted_migrator:REPLACE_ME@127.0.0.1:5432/hosted'
+./target/release/solana-payments-hosted migrate
+
+# API (also set OIDC_ISSUER, OIDC_AUDIENCE and OIDC_JWKS_URL)
+export DATABASE_URL='postgres://hosted_runtime:REPLACE_ME@127.0.0.1:5432/hosted'
+export PAYMENT_ORIGIN='http://127.0.0.1:8080'
+./target/release/solana-payments-hosted serve
+
+# Worker
+export DATABASE_URL='postgres://hosted_worker:REPLACE_ME@127.0.0.1:5432/hosted'
+export SOLANA_RPC_URL='https://api.devnet.solana.com'
+./target/release/solana-payments-hosted worker
+```
+
+The full environment contract and the grants for each role are in
+[`hosted/README.md`](hosted/README.md). The VPS deployment, including the API,
+worker, and test-IdP systemd units, is in [`deploy/README.md`](deploy/README.md).
+
+## The UI is `web/`
+
+`web/` is a static, hash-routed SPA. Caddy serves it from the same origin as the
+API, so a checkout link is:
+
+```
+https://<domain>/#/checkout/<capability-token>
+```
+
+It displays `pending`, `paid`, `review_required`, and `expired` exactly as the
+API returns them. It does not run a watcher and cannot declare payment. The
+public checkout JSON remains `GET /v1/checkout/{token}`; the SPA is a thin
+renderer over the REST API. Do not put checkout tokens in access logs,
+analytics, or referrer headers.
+
+## Plugins are adapters, not the product
+
+`plugins/token-risk-check` and `plugins/solana-pay-request` remain optional agent
+adapters over `core`. `plugins/payment-watch` is parked; it polls a small recent
+signature window and can report "paid" on its own, which is not settlement. For
+"was this invoice paid?", read the hosted invoice:
+
+- authenticated: `GET /v1/merchants/{merchant}/invoices/{invoice}`
+- public: `GET /v1/checkout/{token}`
+
+Do not run `payment-watch` as a second source of truth.
+
+## Parked, without deleting code
+
+These are intentionally not part of the current payment path:
+
+- `plugins/arc-pay-router` — revived only when a live Arc demo is in scope.
+- Squads multisig execution — no execute document exists yet. Custody remains T1:
+  plugins propose, a wallet disposes.
+- Member invites, webhooks, and audit-event read APIs.
+- `appwrite.config.json` and the Catalyst/Appwrite helpers — unrelated to this flow.
+- `idp/` — a local **test** issuer for the demo deployment, not a production
+  identity provider. A real OIDC provider is a drop-in replacement.
+
+Mainnet stays off until this devnet loop is the one described here, in
+`hosted/README.md`, and in `deploy/README.md`.
+
+## Trust boundaries
+
+- The API authenticates merchants, verifies wallet control, and stores immutable
+  invoice terms.
+- The worker trusts a configured RPC endpoint only after checking the devnet
+  genesis hash; it reads `finalized` transactions and verifies the transfer
+  itself.
+- The plugins are read-only or unsigned proposals. They never hold keys.
+- A `solana:` URL does not switch wallet clusters. The customer must switch to
+  devnet manually.
 
 ## License
 
-MIT
+MIT. Developed as part of the Solana Foundation Nigeria Grants program; see
+[GRANT.md](GRANT.md).

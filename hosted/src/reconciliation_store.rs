@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use serde_json::json;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use uuid::Uuid;
+use zeroclaw_solana_core::amount::USDC_DECIMALS;
 
 use crate::{
     error::ApiError,
@@ -64,8 +65,8 @@ impl Snapshot {
             .parse::<u64>()
             .map_err(|_| ApiError::invalid("Invalid persisted invoice amount"))?;
         if self.network != "devnet"
-            || self.mint != "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
-            || self.decimals != 6
+            || self.mint != zeroclaw_solana_core::risk::DEVNET_USDC_MINT
+            || self.decimals != i16::from(USDC_DECIMALS)
             || amount == 0
         {
             return Err(ApiError::invalid("Unsupported persisted invoice terms"));

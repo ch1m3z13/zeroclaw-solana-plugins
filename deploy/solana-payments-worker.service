@@ -1,0 +1,24 @@
+[Unit]
+Description=Solana payments devnet reconciliation worker
+# Devnet only. The process checks getGenesisHash against the Solana devnet value
+# and exits on any other cluster; there is no mainnet Environment switch.
+# The API unit owns the HTTP listener; this unit only settles invoices. Migrations
+# are applied by deploy.sh before the worker is enabled.
+After=network-online.target postgresql.service solana-payments-hosted.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=solanapay
+Group=solanapay
+EnvironmentFile=/opt/solana-payments/env.worker
+ExecStart=/opt/solana-payments/solana-payments-hosted worker
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

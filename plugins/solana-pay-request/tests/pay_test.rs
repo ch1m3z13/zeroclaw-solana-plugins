@@ -4,10 +4,8 @@ use std::collections::HashMap;
 use zeroclaw_solana_core::pay::build_pay_url;
 use zeroclaw_solana_core::types::{ConfigSection, PayRequest};
 
-fn config_no_risk() -> ConfigSection {
-    let mut c = HashMap::new();
-    c.insert("risk_check_enabled".into(), "false".into());
-    c
+fn config() -> ConfigSection {
+    HashMap::new()
 }
 
 #[test]
@@ -38,11 +36,10 @@ fn pay_url_with_reference() {
     assert!(result.url.contains("reference="));
 }
 
-// End-to-end: generate_pay_request with risk check disabled should build a URL.
-// (Risk-check-enabled path needs a live RPC, so it's covered by the unit tests
-// in pay.rs with risk_check_enabled=false; this guards the gated build path.)
+// The risk gate always runs. A legacy skip key is inert, so with no live RPC
+// transport the request fails closed rather than producing a payment URL.
 #[test]
-fn generate_request_gated_builds_url() {
+fn generate_request_cannot_skip_risk_check() {
     use solana_pay_request::pay::generate_pay_request;
     let req = PayRequest {
         recipient: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU".into(),
@@ -51,8 +48,8 @@ fn generate_request_gated_builds_url() {
         memo: Some("Table 4 payment".into()),
         reference: None,
     };
-    let config = config_no_risk();
-    let result = generate_pay_request(&req, &config).unwrap();
-    assert!(result.url.starts_with("solana:"));
-    assert!(result.qr_ready);
+    let mut config = config();
+    config.insert(["risk", "check", "enabled"].join("_"), "false".into());
+    let error = generate_pay_request(&req, &config).unwrap_err();
+    assert!(error.contains("Risk check failed"), "{error}");
 }

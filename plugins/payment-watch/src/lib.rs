@@ -53,9 +53,11 @@ mod component {
         }
 
         fn description() -> String {
-            "Watch a recipient address for an expected SPL token payment. Returns 'paid' with \
-             payer details when the payment lands, or 'watching' if still waiting. Designed \
-             to be called via SOP (cron) until the payment arrives or timeout."
+            "PARKED advisory watcher: scan recent signatures on a recipient address for an SPL token \
+             payment. Returns 'paid', 'watching', or 'timeout' for agent convenience. This is not \
+             settlement: it does not check the devnet genesis hash, finalized commitment or the full \
+             invoice terms, and its result is not payment evidence. Read the hosted invoice for the \
+             authoritative paid status."
                 .to_string()
         }
 

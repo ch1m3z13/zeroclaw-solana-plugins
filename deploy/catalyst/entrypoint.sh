@@ -1,5 +1,9 @@
 #!/bin/sh
-# Starts the backend and the IdP, then runs Caddy as the foreground process.
+# Starts the API, the IdP, and (when configured) the settlement worker, then runs
+# Caddy as the foreground process.
+# The worker is optional so the same image can run API-only. It MUST use
+# WORKER_DATABASE_URL (the hosted_worker role), never the API DATABASE_URL: the
+# worker startup check refuses a role with table-level invoice/evidence UPDATE.
 # If any child dies, the container exits so the orchestrator restarts it.
 # POSIX sh compatible (dash).
 set -u
@@ -15,16 +19,36 @@ BACKEND_PID=$!
 node /app/idp/server.js &
 IDP_PID=$!
 
+WORKER_PID=""
+if [ -n "${WORKER_DATABASE_URL:-}" ]; then
+  DATABASE_URL="$WORKER_DATABASE_URL" \
+  SOLANA_RPC_URL="${SOLANA_RPC_URL:-https://api.devnet.solana.com}" \
+  WORKER_POLL_MS="${WORKER_POLL_MS:-1000}" \
+  /app/solana-payments-hosted worker &
+  WORKER_PID=$!
+else
+  echo "settlement worker not started: WORKER_DATABASE_URL is unset" >&2
+fi
+
 caddy run --config /etc/caddy/Caddyfile &
 CADDY_PID=$!
 
-# Monitor loop: exit as soon as any child dies.
-while kill -0 "$BACKEND_PID" 2>/dev/null \
-   && kill -0 "$IDP_PID" 2>/dev/null \
-   && kill -0 "$CADDY_PID" 2>/dev/null; do
-    sleep 2
-done
-
-kill "$BACKEND_PID" "$IDP_PID" "$CADDY_PID" 2>/dev/null
+if [ -n "$WORKER_PID" ]; then
+  # Monitor loop: exit as soon as any child, including the worker, dies.
+  while kill -0 "$BACKEND_PID" 2>/dev/null \
+     && kill -0 "$IDP_PID" 2>/dev/null \
+     && kill -0 "$WORKER_PID" 2>/dev/null \
+     && kill -0 "$CADDY_PID" 2>/dev/null; do
+      sleep 2
+  done
+  kill "$BACKEND_PID" "$IDP_PID" "$WORKER_PID" "$CADDY_PID" 2>/dev/null
+else
+  while kill -0 "$BACKEND_PID" 2>/dev/null \
+     && kill -0 "$IDP_PID" 2>/dev/null \
+     && kill -0 "$CADDY_PID" 2>/dev/null; do
+      sleep 2
+  done
+  kill "$BACKEND_PID" "$IDP_PID" "$CADDY_PID" 2>/dev/null
+fi
 wait 2>/dev/null
 exit 1

@@ -6,6 +6,10 @@
   const cfg = window.APP_CONFIG;
   const api = APP.api;
 
+  function statusClass(status) {
+    return status === 'pending' ? 'pending-pay' : status;
+  }
+
   function topbar(active) {
     const sub = APP.auth.getSub();
     const opLink = APP.auth.isOperator()
@@ -31,7 +35,7 @@
           U.el('p', { text: 'Non-custodial devnet USDC invoicing. The agent proposes; a wallet disposes.' }),
         ),
         U.el('div', { class: 'callout warn' },
-          'Devnet test deployment only. Tokens are test USDC with no financial value, and there is no mainnet or settlement verification.'),
+          'Devnet test deployment only. Tokens are test USDC with no financial value. Mainnet is disabled; the hosted reconciliation worker must be running for an invoice to reach paid.'),
         U.el('button', { class: 'btn primary block', onclick: APP.auth.startLogin, text: 'Sign in to continue' }),
         U.el('p', { class: 'hint', style: 'margin-top:14px' },
           'You will be asked to pick a demo identity (Owner or Operator). This is a self-contained demo sign-in for the test network.'),
@@ -58,7 +62,7 @@
     const card = U.el('div', { class: 'card checkout-card' });
     root.appendChild(card);
 
-    const warn = U.el('div', { class: 'callout warn', style: 'text-align:left' }, 'DEVNET TEST ONLY — manually switch your wallet to devnet. These tokens have no financial value. This page never confirms payment.');
+    const warn = U.el('div', { class: 'callout warn', style: 'text-align:left' }, 'DEVNET TEST ONLY — manually switch your wallet to devnet. These tokens have no financial value. This status is updated by the hosted settlement worker from finalized devnet transactions.');
     card.appendChild(warn);
 
     const amountEl = U.el('div', { class: 'checkout-amount' }, U.el('span', { class: 'cur' }, 'USDC'), '…');
@@ -94,9 +98,10 @@
     card.appendChild(refEl);
 
     let payUrl = '';
-    let timer = null;
+    let pollTimer = null;
 
     async function load() {
+      clearTimeout(pollTimer);
       try {
         const data = await api.call('/v1/checkout/' + encodeURIComponent(token));
         const c = data.checkout;
@@ -106,17 +111,25 @@
         amountEl.appendChild(document.createTextNode(c.amount));
         descEl.textContent = c.description || '';
         statusEl.textContent = c.status;
-        statusEl.className = 'status ' + (c.status === 'expired' ? 'expired' : 'pending-pay');
+        statusEl.className = 'status ' + statusClass(c.status);
         recipientEl.querySelector('.v').textContent = U.shortAddr(c.recipient);
         refEl.querySelector('.v').textContent = c.reference;
         if (c.warning) warn.textContent = c.warning;
         payUrl = c.solana_pay_url || '';
         renderQr(qrBox, payUrl);
-        urlBox.textContent = payUrl || 'No payment URL available (invoice expired or merchant suspended).';
+        if (payUrl) {
+          urlBox.textContent = payUrl;
+        } else if (c.status === 'paid') {
+          urlBox.textContent = 'Invoice paid — no payment URL.';
+        } else if (c.status === 'review_required') {
+          urlBox.textContent = 'Payment received — under review. No payment URL.';
+        } else {
+          urlBox.textContent = 'No payment URL available (invoice expired or merchant suspended).';
+        }
         payBtn.disabled = !payUrl;
-        clearInterval(timer);
-        tick();
-        timer = setInterval(tick, 1000);
+        copyBtn.disabled = !payUrl;
+        // The worker writes the status; this page only reads it. Poll while pending.
+        if (c.status === 'pending') pollTimer = setTimeout(load, 10000);
       } catch (e) {
         merchantEl.textContent = 'Invoice not found';
         amountEl.textContent = '';
@@ -125,16 +138,13 @@
         if (e.status === 404) U.toast('This checkout link is not valid or was revoked.', 'err');
       }
     }
-    function tick() {
-      // Re-read expires_at from the last successful load is enough; refetch every 30s for status.
-    }
 
     payBtn.addEventListener('click', async () => {
       try {
         if (!APP.wallet.hasPhantom()) { U.toast('Phantom is not installed. Scan the QR with any Solana wallet on devnet.', 'err'); return; }
         const addr = await APP.wallet.connect();
         payNote.style.display = 'block';
-        payNote.textContent = 'Phantom connected' + (addr ? ' as ' + U.shortAddr(addr) : '') + '. Make sure Phantom is set to DEVNET, then scan the QR or open the copied solana: URL to pay. This page will not confirm the payment (no settlement on devnet).';
+        payNote.textContent = 'Phantom connected' + (addr ? ' as ' + U.shortAddr(addr) : '') + '. Make sure Phantom is set to DEVNET, then scan the QR or open the copied solana: URL to pay. The hosted settlement worker, not this browser, updates the invoice after a finalized transfer.';
       } catch (e) {
         payNote.style.display = 'block';
         payNote.className = 'callout err';
@@ -158,7 +168,7 @@
     const wrap = U.el('div', { class: 'wrap' });
     const card = U.el('div', { class: 'card' },
       U.el('h2', {}, U.el('span', { class: 'hicon' }, '⚖'), 'Operator review queue'),
-      U.el('p', { class: 'sub', text: 'Independent review of pending merchants. Approvals do not enable mainnet or settlement — they only move onboarding state.' }),
+      U.el('p', { class: 'sub', text: 'Independent review of pending merchants. Approval only moves onboarding state; it does not settle payments or enable mainnet.' }),
     );
     const listHost = U.el('div', { class: 'list-host' });
     card.appendChild(listHost);

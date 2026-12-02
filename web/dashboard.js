@@ -9,7 +9,8 @@
 
   D.state = { merchants: [], selectedId: null, merchant: null, phantom: null };
 
-  function viewDashboard(root) {
+  function viewDashboard() {
+    const root = U.el('div', {});
     root.appendChild(APP.topbar('merchant'));
     const wrap = U.el('div', { class: 'wrap' });
     const grid = U.el('div', { class: 'grid' });
@@ -22,6 +23,7 @@
     D.right = right;
     renderLeft(left);
     loadMerchants();
+    return root;
   }
 
   // ---- Left: merchants ----
@@ -250,6 +252,7 @@
   function refreshAll() { loadMerchants(); }
 
   D.viewDashboard = viewDashboard;
+  APP.viewDashboard = viewDashboard; // router entry (app.js calls APP.viewDashboard)
   D.selectMerchant = selectMerchant;
   D.loadMerchants = loadMerchants;
   D.refreshAll = refreshAll;

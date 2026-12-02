@@ -109,6 +109,8 @@ textarea { resize: vertical; min-height: 70px; }
 .status.rejected { color: #fca5a5; border-color: #7f1d1d; }
 .status.suspended { color: #fca5a5; border-color: #7f1d1d; }
 .status.pending-pay, .status.expired { color: var(--amber); border-color: #78570f; }
+.status.paid { color: var(--green); border-color: #14532d; }
+.status.review_required { color: #fca5a5; border-color: #7f1d1d; }
 
 .muted { color: var(--mut); }
 .small { font-size: 12.5px; }

@@ -28,7 +28,7 @@
 
     if (seg0 === 'merchant') {
       if (!hasToken) return go('#/login');
-      return render(APP.viewDashboard(appEl));
+      return render(APP.viewDashboard());
     }
 
     if (seg0 === 'login') {

@@ -1,5 +1,9 @@
 # plugins/arc-pay-router/README.md
 
+> **PARKED.** Multi-chain routing is not in scope for the devnet invoice product. The code stays
+> buildable and tested so it can be revived when a live Arc demo is actually scheduled, but it is
+> not part of the payment path, the deploy units, or the agent settlement workflow.
+
 ## arc-pay-router
 
 ZeroClaw WIT tool plugin: multi-chain payment routing via Arc's `unifiedBalance`

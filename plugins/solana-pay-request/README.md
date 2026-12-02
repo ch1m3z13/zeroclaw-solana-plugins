@@ -2,11 +2,16 @@
 
 ZeroClaw WIT tool plugin: generate Solana Pay transfer-request URLs with built-in token risk checking.
 
+This plugin is an optional **agent adapter**. The product's payment path is the hosted devnet invoice in
+[`hosted/`](../../hosted/README.md); this adapter only builds an unsigned proposal and never declares an
+invoice paid. The URL format and amount handling come from the shared `core` crate.
+
 ## What it does
 
 Given a recipient address, amount, and SPL token mint, generates a `solana:` transfer-request
-URL and QR-ready payload. **Automatically checks token risk** before generating the request —
-if the mint is red-rated, the request is refused. If amber, a warning is included.
+URL and QR-ready payload. **It always checks token risk** before generating the request — there is
+no config key, parameter, or host setting that skips the gate. If the mint is red-rated or the risk
+lookup fails, the request is refused. If amber, a warning is included.
 
 Demo: DM your agent *"charge table 4 for 25 USDC"* → QR appears in the chat.
 
@@ -28,7 +33,6 @@ wallet signs at scan time. Zero secrets held.
 | `rpc_url` | `https://api.mainnet-beta.solana.com` | For risk check RPC calls |
 | `rpc_api_key` | (empty) | Optional API key |
 | `default_mint` | USDC mainnet | Used when no mint specified |
-| `risk_check_enabled` | `true` | Gate on token-risk-check |
 | `allowed_mints` | (empty) | Optional allowlist — comma-separated mint addresses |
 
 ## Build and test

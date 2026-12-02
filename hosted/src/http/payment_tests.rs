@@ -226,8 +226,8 @@ async fn signed_wallet_to_invoice_checkout_preserves_terms_and_enforces_scopes(p
     assert_eq!(invoice["network"], "devnet");
     assert_eq!(invoice["test_mode"], true);
     assert_eq!(invoice["settlement_verification_enabled"], true);
-        assert!(invoice["payment_receipt"].is_null());
-        assert_eq!(invoice["payment_review_required"], false);
+    assert!(invoice["payment_receipt"].is_null());
+    assert_eq!(invoice["payment_review_required"], false);
     assert_eq!(invoice["status"], "pending");
     let id = invoice["id"].as_str().unwrap();
     let url = invoice["checkout_url"].as_str().unwrap();

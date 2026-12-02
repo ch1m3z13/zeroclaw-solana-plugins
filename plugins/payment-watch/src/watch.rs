@@ -5,10 +5,15 @@ use zeroclaw_solana_core::{
     types::{ConfigSection, WatchResult},
 };
 
-/// Watch a recipient address for an expected SPL token payment.
+/// Advisory watcher, not settlement.
 ///
-/// Queries recent signatures for the address, fetches each transaction,
-/// and checks if any match the expected mint, amount, and reference.
+/// Scan a recipient address for an expected SPL token payment. This is a
+/// convenience hint for an agent: it polls a bounded window of recent signatures
+/// and does not check the genesis hash, finalized commitment, or the hosted
+/// invoice's full terms. It therefore cannot declare an invoice paid. Read the
+/// hosted invoice for authoritative settlement. Queries recent signatures for
+/// the address, fetches each transaction, and checks if any match the expected
+/// mint, amount, and reference.
 pub fn watch_payment(
     recipient: &str,
     mint: &str,

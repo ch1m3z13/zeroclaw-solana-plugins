@@ -8,56 +8,16 @@ use zeroclaw_solana_core::{
 /// Generate a Solana Pay transfer-request URL, gated by token risk check.
 ///
 /// Flow:
-/// 1. If risk_check_enabled, call risk scoring on the mint
-/// 2. If risk = red → return error
-/// 3. If risk = amber → include warning
-/// 4. If risk = green → proceed
-/// 5. Build and return the solana: URL
+/// 1. Reject a mint outside the configured `allowed_mints` policy.
+/// 2. Score the mint from live on-chain data (always; there is no skip switch).
+/// 3. If risk = red, or scoring fails, return an error.
+/// 4. If risk = amber, include a warning; green proceeds.
+/// 5. Build and return the solana: URL.
 pub fn generate_pay_request(
     req: &PayRequest,
     config: &ConfigSection,
 ) -> Result<PayResult, String> {
-    let risk_check_enabled = config
-        .get("risk_check_enabled")
-        .map(|v| v != "false")
-        .unwrap_or(true);
-
-    let mut risk_level = "green".to_string();
-    let mut risk_warning = String::new();
-
-    // 1. Risk gate (delegates to the token-risk-check plugin's logic)
-    if risk_check_enabled {
-        match token_risk_check::risk::check_token_risk(&req.mint, config) {
-            Ok(assessment) => {
-                risk_level = assessment.risk.to_string();
-                match assessment.risk {
-                    zeroclaw_solana_core::types::RiskScore::Red => {
-                        return Err(format!(
-                            "Token {} is RED risk: {}. Refusing to generate payment request.",
-                            req.mint,
-                            assessment.reasons.join("; ")
-                        ));
-                    }
-                    zeroclaw_solana_core::types::RiskScore::Amber => {
-                        risk_warning = format!(
-                            " WARNING: Token has amber risk — {}.",
-                            assessment.reasons.join("; ")
-                        );
-                    }
-                    _ => {}
-                }
-            }
-            Err(e) => {
-                // Fail closed: don't generate request if risk check fails
-                return Err(format!(
-                    "Risk check failed for {}: {}. Cannot generate payment request.",
-                    req.mint, e
-                ));
-            }
-        }
-    }
-
-    // 2. Check allowed_mints if configured
+    // 1. Check allowed_mints if configured.
     if let Some(allowed) = config.get("allowed_mints") {
         if !allowed.is_empty() {
             let allowed_list: Vec<&str> = allowed.split(',').map(|s| s.trim()).collect();
@@ -67,6 +27,39 @@ pub fn generate_pay_request(
                     req.mint, allowed
                 ));
             }
+        }
+    }
+
+    let risk_level;
+    let mut risk_warning = String::new();
+
+    // 2. Risk gate: always on. No config key can turn it off.
+    match token_risk_check::risk::check_token_risk(&req.mint, config) {
+        Ok(assessment) => {
+            risk_level = assessment.risk.to_string();
+            match assessment.risk {
+                zeroclaw_solana_core::types::RiskScore::Red => {
+                    return Err(format!(
+                        "Token {} is RED risk: {}. Refusing to generate payment request.",
+                        req.mint,
+                        assessment.reasons.join("; ")
+                    ));
+                }
+                zeroclaw_solana_core::types::RiskScore::Amber => {
+                    risk_warning = format!(
+                        " WARNING: Token has amber risk — {}.",
+                        assessment.reasons.join("; ")
+                    );
+                }
+                _ => {}
+            }
+        }
+        Err(e) => {
+            // Fail closed: don't generate request if risk check fails
+            return Err(format!(
+                "Risk check failed for {}: {}. Cannot generate payment request.",
+                req.mint, e
+            ));
         }
     }
 
@@ -97,42 +90,41 @@ mod tests {
         "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v".into()
     }
 
-    fn config_with_risk_disabled() -> ConfigSection {
-        let mut c = HashMap::new();
-        c.insert("risk_check_enabled".into(), "false".into());
-        c
-    }
-
-    #[test]
-    fn pay_request_no_risk_check() {
-        let req = PayRequest {
+    fn req() -> PayRequest {
+        PayRequest {
             recipient: valid_recipient(),
             amount: 25.0,
             mint: valid_mint(),
             memo: Some("Test payment".into()),
             reference: None,
-        };
-        let config = config_with_risk_disabled();
-        let result = generate_pay_request(&req, &config).unwrap();
-        assert!(result.url.starts_with("solana:"));
-        assert!(result.qr_ready);
+        }
+    }
+
+    #[test]
+    fn a_legacy_skip_key_cannot_disable_the_gate() {
+        // The old skip switch is gone. If a host still passes its key name, it
+        // is inert: with no live transport the gate fails closed instead of
+        // issuing an unverified payment URL.
+        let mut config = HashMap::new();
+        config.insert(["risk", "check", "enabled"].join("_"), "false".into());
+        let error = generate_pay_request(&req(), &config).unwrap_err();
+        assert!(error.contains("Risk check failed"), "{error}");
+    }
+
+    #[test]
+    fn no_config_still_runs_the_risk_gate() {
+        let error = generate_pay_request(&req(), &HashMap::new()).unwrap_err();
+        assert!(error.contains("Risk check failed"), "{error}");
     }
 
     #[test]
     fn pay_request_blocked_mint() {
-        let req = PayRequest {
-            recipient: valid_recipient(),
-            amount: 10.0,
-            mint: valid_mint(),
-            memo: None,
-            reference: None,
-        };
-        let mut config = config_with_risk_disabled();
+        let mut config = HashMap::new();
         config.insert(
             "allowed_mints".into(),
             "So11111111111111111111111111111111111111112".into(),
         );
-        let result = generate_pay_request(&req, &config);
+        let result = generate_pay_request(&req(), &config);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("not in the allowed mints"));
     }
@@ -141,39 +133,17 @@ mod tests {
     fn pay_request_invalid_recipient() {
         let req = PayRequest {
             recipient: "bad-key".into(),
-            amount: 10.0,
-            mint: valid_mint(),
-            memo: None,
-            reference: None,
+            ..req()
         };
-        let config = config_with_risk_disabled();
-        assert!(generate_pay_request(&req, &config).is_err());
+        assert!(generate_pay_request(&req, &HashMap::new()).is_err());
     }
 
     #[test]
     fn pay_request_zero_amount() {
         let req = PayRequest {
-            recipient: valid_recipient(),
             amount: 0.0,
-            mint: valid_mint(),
-            memo: None,
-            reference: None,
+            ..req()
         };
-        let config = config_with_risk_disabled();
-        assert!(generate_pay_request(&req, &config).is_err());
-    }
-
-    #[test]
-    fn pay_request_summary_has_risk_check_label() {
-        let req = PayRequest {
-            recipient: valid_recipient(),
-            amount: 25.0,
-            mint: valid_mint(),
-            memo: Some("x".into()),
-            reference: None,
-        };
-        let config = config_with_risk_disabled();
-        let result = generate_pay_request(&req, &config).unwrap();
-        assert!(result.summary.starts_with("Risk check: GREEN"));
+        assert!(generate_pay_request(&req, &HashMap::new()).is_err());
     }
 }

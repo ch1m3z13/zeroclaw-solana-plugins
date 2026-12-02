@@ -1,7 +1,7 @@
 # plugins/payment-watch/manifest.toml
 name = "payment-watch"
 version = "0.1.0"
-description = "Watch an address for expected SPL token payments and report when they land"
+description = "PARKED advisory watcher: recent SPL token signatures, not settlement evidence"
 author = "ch1m3z13"
 wasm_path = "payment_watch.wasm"
 capabilities = ["tool"]
