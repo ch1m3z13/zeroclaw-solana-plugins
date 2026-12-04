@@ -34,6 +34,9 @@ every reconciliation attempt.
 
 The OIDC issuer in `idp/` is a local test issuer, not a production IdP. It
 generates an in-memory RSA keypair and serves demo Owner/Operator identities.
+It refuses to start when `NODE_ENV=production`; stricter redirect and PKCE
+checks do not change its passwordless demo identity model. Use a managed OIDC
+provider for production authentication.
 
 ## Prerequisites
 
