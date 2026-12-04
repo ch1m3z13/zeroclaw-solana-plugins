@@ -18,14 +18,14 @@
  *
  * Env:
  *   IDP_BIND            default 127.0.0.1:8081
- *   IDP_ISSUER          default https://127.0.0.1:8081/oidc  (must EXACTLY match backend OIDC_ISSUER)
+ *   IDP_ISSUER          default http://127.0.0.1:8081/oidc (must EXACTLY match backend OIDC_ISSUER)
  *   IDP_AUDIENCE        default solana-payments-api          (must match backend OIDC_AUDIENCE)
  *   IDP_BASE            default /oidc
  *   IDP_KID             default devkey-1
  *   IDP_OPERATOR_SUB    default operator@demo.dev
  *   IDP_TOKEN_TTL       default 3600 (seconds)
  *   IDP_CLIENT_ID       default solana-payments-spa          (single trusted SPA client)
- *   IDP_REDIRECT_URI    default https://127.0.0.1:8081/oidc/callback  (public origin for the demo)
+ *   IDP_REDIRECT_URI    default http://127.0.0.1:8081/oidc/callback (demo callback URI)
  *
  * This is a devnet test artifact, not a production identity provider. Anyone
  * who reaches the authorize page can mint a token for a demo identity; that is
@@ -44,11 +44,59 @@ const cfg = {
   base: (process.env.IDP_BASE || '/oidc').replace(/\/+$/, ''),
   kid: process.env.IDP_KID || 'devkey-1',
   operatorSub: process.env.IDP_OPERATOR_SUB || 'operator@demo.dev',
-  tokenTtl: parseInt(process.env.IDP_TOKEN_TTL || '3600', 10),
+  tokenTtl: Number(process.env.IDP_TOKEN_TTL || '3600'),
   clientId: process.env.IDP_CLIENT_ID || 'solana-payments-spa',
   redirectUri:
     process.env.IDP_REDIRECT_URI || 'http://127.0.0.1:8081/oidc/callback',
 };
+
+if (process.env.NODE_ENV === 'production') {
+  throw new Error('The bundled demo IdP must not run with NODE_ENV=production; use a managed OIDC provider.');
+}
+
+function assertConfig() {
+  const issuer = new URL(cfg.issuer);
+  const redirectUri = new URL(cfg.redirectUri);
+  const loopback = (url) => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (!['http:', 'https:'].includes(issuer.protocol) || issuer.username || issuer.password ||
+      issuer.search || issuer.hash || issuer.pathname !== cfg.base) {
+    throw new Error('IDP_ISSUER must be an absolute URL matching IDP_BASE without credentials, query, or fragment.');
+  }
+  if (issuer.protocol !== 'https:' && !loopback(issuer)) {
+    throw new Error('IDP_ISSUER must use HTTPS except on loopback.');
+  }
+  if (!['http:', 'https:'].includes(redirectUri.protocol) || redirectUri.username ||
+      redirectUri.password || redirectUri.hash || cfg.redirectUri !== redirectUri.href) {
+    throw new Error('IDP_REDIRECT_URI must be an absolute canonical URL without credentials or fragment.');
+  }
+  if (redirectUri.protocol !== 'https:' && !loopback(redirectUri)) {
+    throw new Error('IDP_REDIRECT_URI must use HTTPS except on loopback.');
+  }
+  if (!/^\/[A-Za-z0-9/_-]*$/.test(cfg.base) || cfg.base === '/') {
+    throw new Error('IDP_BASE must be a non-root absolute path containing only letters, numbers, slash, underscore, and hyphen.');
+  }
+  if (!Number.isInteger(cfg.tokenTtl) || cfg.tokenTtl < 60 || cfg.tokenTtl > 3600) {
+    throw new Error('IDP_TOKEN_TTL must be an integer from 60 through 3600 seconds.');
+  }
+  if (!cfg.audience || !cfg.clientId || !cfg.operatorSub || !/^[A-Za-z0-9._-]{1,128}$/.test(cfg.kid)) {
+    throw new Error('IDP_AUDIENCE, IDP_CLIENT_ID, and IDP_OPERATOR_SUB must be non-empty; IDP_KID must be a short identifier.');
+  }
+  parseBind(cfg.bind);
+}
+
+function parseBind(bind) {
+  const idx = bind.lastIndexOf(':');
+  let host = idx < 0 ? '0.0.0.0' : bind.slice(0, idx);
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+  const portText = idx < 0 ? bind : bind.slice(idx + 1);
+  const port = Number(portText);
+  if (!host || !/^\d+$/.test(portText) || !Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error('IDP_BIND must be HOST:PORT or PORT, with a port from 0 through 65535.');
+  }
+  return { host, port };
+}
+
+assertConfig();
 
 // --- RSA keypair (generated once per process) --------------------------------
 // KeyObjects (no PEM encoding) so we can both export the public JWK and sign.
@@ -132,29 +180,46 @@ function sendJson(res, status, obj) {
   res.end(body);
 }
 function sendHtml(res, status, html) {
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(html);
+}
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
+}
+
+function validateAuthorizeRequest(request) {
+  if (request.client_id !== cfg.clientId) return 'Unknown client.';
+  if (request.redirect_uri !== cfg.redirectUri) return 'Invalid redirect URI.';
+  if (!/^[A-Za-z0-9._~-]{16,256}$/.test(request.state || '')) return 'Invalid state.';
+  if (request.code_challenge_method !== 'S256' ||
+      !/^[A-Za-z0-9_-]{43}$/.test(request.code_challenge || '')) {
+    return 'A valid S256 PKCE challenge is required.';
+  }
+  return '';
 }
 
 function loginPage(query, error) {
   const ids = IDENTITIES.map(
     (id) => `
       <form method="POST" action="${cfg.base}/authorize" class="id">
-        <input type="hidden" name="sub" value="${id.sub}">
-        <input type="hidden" name="client_id" value="${query.get('client_id') || ''}">
-        <input type="hidden" name="redirect_uri" value="${query.get('redirect_uri') || ''}">
-        <input type="hidden" name="state" value="${query.get('state') || ''}">
-        <input type="hidden" name="code_challenge" value="${query.get('code_challenge') || ''}">
-        <input type="hidden" name="code_challenge_method" value="${query.get('code_challenge_method') || 'S256'}">
+        <input type="hidden" name="sub" value="${escapeHtml(id.sub)}">
+        <input type="hidden" name="client_id" value="${escapeHtml(query.get('client_id'))}">
+        <input type="hidden" name="redirect_uri" value="${escapeHtml(query.get('redirect_uri'))}">
+        <input type="hidden" name="state" value="${escapeHtml(query.get('state'))}">
+        <input type="hidden" name="code_challenge" value="${escapeHtml(query.get('code_challenge'))}">
+        <input type="hidden" name="code_challenge_method" value="${escapeHtml(query.get('code_challenge_method'))}">
         <div class="who">
-          <strong>${id.name}</strong>
-          <span>${id.email}</span>
-          <small>${id.role}</small>
+          <strong>${escapeHtml(id.name)}</strong>
+          <span>${escapeHtml(id.email)}</span>
+          <small>${escapeHtml(id.role)}</small>
         </div>
-        <button type="submit">Continue as ${id.name}</button>
+        <button type="submit">Continue as ${escapeHtml(id.name)}</button>
       </form>`
   ).join('\n');
-  const err = error ? `<div class="err">${error}</div>` : '';
+  const err = error ? `<div class="err">${escapeHtml(error)}</div>` : '';
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in — devnet demo IdP</title>
@@ -188,43 +253,92 @@ function loginPage(query, error) {
 </body></html>`;
 }
 
+const MAX_BODY_BYTES = 16 * 1024;
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let data = '';
+    const chunks = [];
     let size = 0;
+    let tooLarge = false;
+    const contentLength = Number(req.headers['content-length'] || 0);
+    if (contentLength > MAX_BODY_BYTES) {
+      reject(Object.assign(new Error('request body too large'), { status: 413 }));
+      req.resume();
+      return;
+    }
     req.on('data', (chunk) => {
+      if (tooLarge) return;
       size += chunk.length;
-      if (size > 64 * 1024) {
-        reject(new Error('body too large'));
-        req.destroy();
+      if (size > MAX_BODY_BYTES) {
+        tooLarge = true;
+        reject(Object.assign(new Error('request body too large'), { status: 413 }));
+        req.resume();
         return;
       }
-      data += chunk;
+      chunks.push(chunk);
     });
-    req.on('end', () => resolve(data));
+    req.on('end', () => { if (!tooLarge) resolve(Buffer.concat(chunks).toString('utf8')); });
     req.on('error', reject);
   });
 }
 
 async function parseForm(req) {
+  if (!/^application\/x-www-form-urlencoded(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '')) {
+    throw Object.assign(new Error('expected form-urlencoded request'), { status: 415 });
+  }
   const raw = await readBody(req);
+  const params = new URLSearchParams(raw);
   const out = {};
-  if (!raw) return out;
-  for (const pair of raw.split('&')) {
-    if (!pair) continue;
-    const idx = pair.indexOf('=');
-    const k = idx === -1 ? pair : pair.slice(0, idx);
-    const v = idx === -1 ? '' : pair.slice(idx + 1);
-    out[decodeURIComponent(k.replace(/\+/g, ' '))] = decodeURIComponent(v.replace(/\+/g, ' '));
+  for (const [key, value] of params) {
+    if (Object.hasOwn(out, key)) {
+      throw Object.assign(new Error('duplicate form field'), { status: 400 });
+    }
+    out[key] = value;
   }
   return out;
 }
 
 // --- Request routing ---------------------------------------------------------
 const server = http.createServer(async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cache-Control', 'no-store');
   try {
-    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    if (!req.url || !req.url.startsWith('/') || req.url.startsWith('//')) {
+      sendJson(res, 400, { error: 'invalid_request' });
+      return;
+    }
+    const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
+    const tokenPath = `${cfg.base}/token`;
+    const allowedOrigin = new URL(cfg.redirectUri).origin;
+
+    if (path === tokenPath) {
+      const origin = req.headers.origin;
+      if (origin && origin !== allowedOrigin) {
+        sendJson(res, 403, { error: 'invalid_origin' });
+        return;
+      }
+      if (origin) {
+        res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+        res.setHeader('Vary', 'Origin');
+      }
+      if (req.method === 'OPTIONS') {
+        if (req.headers['access-control-request-method'] !== 'POST') {
+          sendJson(res, 405, { error: 'method_not_allowed' });
+          return;
+        }
+        res.writeHead(204, {
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type',
+          'Access-Control-Max-Age': '600',
+        });
+        res.end();
+        return;
+      }
+    }
 
     // JWKS
     if (path === `${cfg.base}/jwks.json` && req.method === 'GET') {
@@ -249,49 +363,56 @@ const server = http.createServer(async (req, res) => {
     // Authorize: GET renders login, POST (form) issues the code + redirects.
     if (path === `${cfg.base}/authorize`) {
       if (req.method === 'GET') {
-        const err = url.searchParams.get('error');
-        sendHtml(res, 200, loginPage(url.searchParams, err));
+        const request = {
+          client_id: url.searchParams.get('client_id'),
+          redirect_uri: url.searchParams.get('redirect_uri'),
+          state: url.searchParams.get('state'),
+          code_challenge: url.searchParams.get('code_challenge'),
+          code_challenge_method: url.searchParams.get('code_challenge_method'),
+        };
+        const duplicate = ['client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method']
+          .some((key) => url.searchParams.getAll(key).length !== 1);
+        const problem = duplicate ? 'Invalid or duplicate authorization parameter.' : validateAuthorizeRequest(request);
+        sendHtml(res, problem ? 400 : 200, loginPage(url.searchParams, problem));
         return;
       }
       if (req.method === 'POST') {
         const form = await parseForm(req);
         const identity = IDENTITIES.find((id) => id.sub === form.sub);
-        const redirectUri = form.redirect_uri;
-        const clientId = form.client_id;
-        const state = form.state || '';
-        const codeChallenge = form.code_challenge || '';
-        const ccm = form.code_challenge_method || 'S256';
-
-        const problems = [];
-        if (!identity) problems.push('unknown identity');
-        if (!redirectUri) problems.push('missing redirect_uri');
-        if (!clientId) problems.push('missing client_id');
-        if (!codeChallenge) problems.push('missing code_challenge (PKCE required)');
-        if (problems.length) {
-          sendHtml(res, 400, loginPage(url.searchParams, `Cannot sign in: ${problems.join(', ')}`));
+        const problem = validateAuthorizeRequest(form);
+        if (!identity || problem) {
+          sendHtml(res, 400, loginPage(new URLSearchParams(form), problem || 'Unknown demo identity.'));
           return;
         }
 
+        if (authCodes.size >= MAX_AUTH_CODES) {
+          sendJson(res, 503, { error: 'temporarily_unavailable' });
+          return;
+        }
         const code = randomToken(32);
         authCodes.set(code, {
           sub: identity.sub,
-          codeChallenge,
-          redirectUri,
+          clientId: form.client_id,
+          codeChallenge: form.code_challenge,
+          redirectUri: form.redirect_uri,
+          state: form.state,
           exp: Date.now() + CODE_TTL_MS,
         });
 
-        const sep = redirectUri.includes('?') ? '&' : '?';
-        const loc = `${redirectUri}${sep}code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`;
-        res.writeHead(302, { Location: loc, 'Cache-Control': 'no-store' });
+        const redirect = new URL(form.redirect_uri);
+        redirect.searchParams.set('code', code);
+        redirect.searchParams.set('state', form.state);
+        res.writeHead(302, { Location: redirect.href });
         res.end();
         return;
       }
+      res.setHeader('Allow', 'GET, POST');
       sendJson(res, 405, { error: 'method_not_allowed' });
       return;
     }
 
     // Token: authorization_code + PKCE.
-    if (path === `${cfg.base}/token` && req.method === 'POST') {
+    if (path === tokenPath && req.method === 'POST') {
       const form = await parseForm(req);
       if (form.grant_type !== 'authorization_code') {
         sendJson(res, 400, { error: 'unsupported_grant_type' });
@@ -306,17 +427,17 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { error: 'invalid_grant', error_description: 'unknown or expired code' });
         return;
       }
-      authCodes.delete(form.code);
-      if (rec.redirectUri !== form.redirect_uri) {
+      if (rec.clientId !== form.client_id || rec.redirectUri !== form.redirect_uri) {
         sendJson(res, 400, { error: 'invalid_grant', error_description: 'redirect_uri mismatch' });
         return;
       }
-      // PKCE S256 verification.
-      const computed = sha256B64url(form.code_verifier || '');
-      if (computed !== rec.codeChallenge) {
+      const computed = Buffer.from(sha256B64url(form.code_verifier || ''));
+      const expected = Buffer.from(rec.codeChallenge);
+      if (computed.length !== expected.length || !crypto.timingSafeEqual(computed, expected)) {
         sendJson(res, 400, { error: 'invalid_grant', error_description: 'PKCE verification failed' });
         return;
       }
+      authCodes.delete(form.code);
 
       const now = nowSec();
       const access_token = signJwt({
@@ -340,25 +461,41 @@ const server = http.createServer(async (req, res) => {
 
     // Health for ops.
     if (path === `${cfg.base}/health` && req.method === 'GET') {
-      sendJson(res, 200, { status: 'ok', issuer: cfg.issuer, kid: cfg.kid });
+      sendJson(res, 200, { status: 'ok' });
       return;
     }
 
     sendJson(res, 404, { error: 'not_found' });
   } catch (e) {
-    try {
-      sendJson(res, 500, { error: 'internal', message: e.message });
-    } catch (_) {}
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    const status = Number.isInteger(e.status) ? e.status : 500;
+    if (status === 500) console.error('[idp] request failed');
+    sendJson(res, status, { error: status === 500 ? 'internal' : 'invalid_request' });
   }
 });
 
-const [host, port] = cfg.bind.includes(':')
-  ? cfg.bind.split(':')
-  : ['0.0.0.0', cfg.bind];
-server.listen(parseInt(port, 10), host, () => {
-  console.log(`[idp] dev OIDC issuer listening on http://${host}:${port}${cfg.base}`);
-  console.log(`[idp] issuer=${cfg.issuer}`);
-  console.log(`[idp] audience=${cfg.audience}`);
-  console.log(`[idp] jwks=http://${host}:${port}${cfg.base}/jwks.json`);
-  console.log(`[idp] operator sub=${cfg.operatorSub}`);
+const MAX_AUTH_CODES = 10000;
+const { host, port } = parseBind(cfg.bind);
+server.headersTimeout = 10_000;
+server.requestTimeout = 30_000;
+server.keepAliveTimeout = 5_000;
+server.maxHeadersCount = 100;
+server.on('clientError', (_error, socket) => {
+  if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
 });
+server.listen(port, host, () => {
+  const actualPort = server.address().port;
+  console.log(`[idp] demo OIDC issuer listening on http://${host}:${actualPort}${cfg.base}`);
+  console.log(`[idp] issuer=${cfg.issuer}`);
+  console.log(`[idp] jwks=${cfg.issuer}/jwks.json`);
+});
+
+function shutdown() {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
