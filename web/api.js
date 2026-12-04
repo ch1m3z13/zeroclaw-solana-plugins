@@ -9,14 +9,19 @@
   const SUB_KEY = 'sp_sub';
 
   // ---- Token store ----
-  function getToken() { return localStorage.getItem(TOKEN_KEY) || ''; }
+  function getToken() {
+    localStorage.removeItem(TOKEN_KEY);
+    return sessionStorage.getItem(TOKEN_KEY) || '';
+  }
   function setToken(t, sub) {
-    if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY);
+    if (t) sessionStorage.setItem(TOKEN_KEY, t); else sessionStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(TOKEN_KEY);
     if (sub != null) localStorage.setItem(SUB_KEY, sub);
   }
   function getSub() { return localStorage.getItem(SUB_KEY) || ''; }
   function isOperator() { return cfg.operatorSubject && getSub() === cfg.operatorSubject; }
   function logout() {
+    sessionStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(SUB_KEY);
     location.replace('#/login');
@@ -58,14 +63,23 @@
   async function handleCallback() {
     const params = new URLSearchParams(location.search);
     const code = params.get('code');
-    if (!code) return false;
+    const providerError = params.get('error');
+    if (!code && !providerError) return false;
     const state = params.get('state');
     const expected = sessionStorage.getItem('oidc_state');
     const verifier = sessionStorage.getItem('oidc_verifier');
     sessionStorage.removeItem('oidc_state');
     sessionStorage.removeItem('oidc_verifier');
-    if (!verifier || (expected && state !== expected)) {
+    if (location.search) {
+      history.replaceState(null, document.title, location.pathname + location.hash);
+    }
+    if (!verifier || !expected || state !== expected) {
       U.toast('Sign-in failed: state mismatch. Try again.', 'err');
+      location.replace('#/login');
+      return true;
+    }
+    if (providerError || !code) {
+      U.toast('Sign-in failed: ' + (params.get('error_description') || providerError || 'authorization was not completed.'), 'err');
       location.replace('#/login');
       return true;
     }

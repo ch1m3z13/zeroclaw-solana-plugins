@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Solana Payments</title>
+  <meta name="description" content="Create and manage non-custodial Solana USDC invoices." />
+  <meta name="theme-color" content="#0b1220" />
   <meta name="referrer" content="no-referrer" />
   <link rel="stylesheet" href="/styles.css" />
   <!-- QR encoder (UMD, global `QRCode`). Loaded from a CDN in the customer's
@@ -12,13 +14,13 @@
           onerror="window.__qrFailed=true"></script>
 </head>
 <body>
-  <div id="app" aria-busy="true">
+  <div id="app" role="main" aria-busy="true">
     <div class="boot">
       <div class="boot-mark">◈</div>
       <div class="boot-text">Loading Solana Payments…</div>
     </div>
   </div>
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <noscript>
     <p style="padding:24px;font-family:sans-serif">
       This app requires JavaScript to sign wallet proofs and render checkout QR codes.
