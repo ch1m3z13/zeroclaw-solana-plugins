@@ -49,7 +49,8 @@
 
   function boot() {
     // OIDC authorization-code callback (origin/callback?code=..&state=..)
-    if (new URLSearchParams(location.search).has('code')) {
+    const callbackParams = new URLSearchParams(location.search);
+    if (callbackParams.has('code') || callbackParams.has('error')) {
       APP.auth.handleCallback(); // redirects to #/merchant or #/login
       return;
     }

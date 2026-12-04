@@ -11,6 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo
         uses: actions/cache@v4
@@ -22,6 +25,8 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
       - name: Check hosted formatting
         run: cargo fmt -p solana-payments-hosted -- --check
+      - name: Test standalone web auth
+        run: node --test web/tests/*.test.js
       - name: Test workspace
         run: cargo test --workspace --locked
       - name: Test native RPC transport

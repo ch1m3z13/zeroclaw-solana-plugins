@@ -120,6 +120,8 @@
     }
     t.textContent = msg;
     t.className = 'toast' + (kind ? ' ' + kind : '');
+    t.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+    t.setAttribute('aria-live', kind === 'err' ? 'assertive' : 'polite');
     t.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, 3800);

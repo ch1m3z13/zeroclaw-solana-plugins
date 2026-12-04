@@ -184,6 +184,10 @@ origin and the required API methods/headers; merchant authorization remains
 server-side. The frontend is served from the origin root and uses hash routes,
 so configure the static host to serve `index.html` for `/callback`.
 `web/config.mainnet.example.js` shows a separate-origin mainnet setup.
+The SPA keeps its OIDC access token in tab-scoped `sessionStorage` and clears
+legacy persistent token values. This limits persistence across browser sessions,
+but the token remains accessible to page JavaScript; deployments needing stronger
+XSS isolation should use a backend-for-frontend with an `HttpOnly` session cookie.
 
 ## PostgreSQL roles and grants
 

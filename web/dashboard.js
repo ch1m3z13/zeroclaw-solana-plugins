@@ -8,7 +8,15 @@
   const cfg = window.APP_CONFIG;
   const D = (APP.dash = APP.dash || {});
 
-  D.state = { merchants: [], selectedId: null, merchant: null, phantom: null };
+  D.state = {
+    merchants: [],
+    selectedId: null,
+    merchant: null,
+    phantom: null,
+    activeSection: 'invoices',
+    loadingMerchants: true,
+    merchantError: '',
+  };
 
   function viewDashboard() {
     const root = U.el('div', {});
@@ -30,7 +38,7 @@
   // ---- Left: merchants ----
   function renderLeft(host) {
     U.clear(host);
-    const nameInput = U.el('input', { placeholder: 'Merchant name (≤120 chars)', 'data-name': 'newname' });
+    const nameInput = U.el('input', { id: 'new-merchant-name', placeholder: 'e.g. Acme Store', maxlength: '120', 'data-name': 'newname' });
     const createBtn = U.el('button', { class: 'btn primary block', text: 'Create merchant' });
     createBtn.addEventListener('click', async () => {
       const name = nameInput.value.trim();
@@ -49,6 +57,7 @@
     const card = U.el('div', { class: 'card' },
       U.el('h2', {}, U.el('span', { class: 'hicon' }, '🏪'), 'Merchants'),
       U.el('p', { class: 'sub', text: 'Each merchant is a separate tenant with its own wallets, keys, and invoices.' }),
+      U.el('label', { for: 'new-merchant-name', text: 'Merchant name' }),
       nameInput, createBtn,
     );
     const listHost = U.el('div', { class: 'list-host', style: 'margin-top:16px' });
@@ -61,6 +70,18 @@
   function renderLeftList() {
     if (!D.leftList) return;
     U.clear(D.leftList);
+    D.leftList.setAttribute('aria-busy', String(D.state.loadingMerchants));
+    if (D.state.loadingMerchants) {
+      D.leftList.appendChild(U.el('div', { class: 'muted small', role: 'status' }, 'Loading merchants…'));
+      return;
+    }
+    if (D.state.merchantError) {
+      D.leftList.appendChild(U.el('div', { class: 'callout err', role: 'alert' }, D.state.merchantError));
+      const retry = U.el('button', { type: 'button', class: 'btn sm', text: 'Retry' });
+      retry.addEventListener('click', loadMerchants);
+      D.leftList.appendChild(retry);
+      return;
+    }
     if (!D.state.merchants.length) {
       D.leftList.appendChild(U.el('div', { class: 'muted small' }, 'No merchants yet. Create one to begin.'));
       return;
@@ -69,26 +90,32 @@
     for (const mm of D.state.merchants) {
       const m = mm.merchant || mm;
       const active = m.id === D.state.selectedId;
-      const li = U.el('li', {
-        class: 'mrow',
-        style: 'cursor:pointer;' + (active ? 'background:rgba(13,148,136,0.08);border-radius:10px;' : ''),
+      const select = U.el('button', {
+        type: 'button',
+        class: 'merchant-select' + (active ? ' active' : ''),
+        'aria-pressed': active ? 'true' : 'false',
         onclick: () => D.selectMerchant(m.id),
       },
-        U.el('div', { class: 'grow' },
+        U.el('span', { class: 'grow' },
           U.el('strong', { text: m.name }),
-          U.el('div', { class: 'muted small' }, (mm.role || '') + ' · ' + (m.status || '')),
+          U.el('span', { class: 'muted small merchant-meta' }, (mm.role || '') + ' · ' + (m.status || '')),
         ),
         U.el('span', { class: 'status ' + (m.status || 'draft') }, m.status || ''),
       );
+      const li = U.el('li', {}, select);
       ul.appendChild(li);
     }
     D.leftList.appendChild(ul);
   }
 
   async function loadMerchants() {
+    D.state.loadingMerchants = true;
+    D.state.merchantError = '';
+    renderLeftList();
     try {
       const data = await api.call('/v1/merchants');
       D.state.merchants = data.data || [];
+      D.state.loadingMerchants = false;
       renderLeftList();
       const sel = D.state.selectedId;
       if (!sel && D.state.merchants.length) {
@@ -97,12 +124,15 @@
         renderRight();
       }
     } catch (e) {
+      D.state.loadingMerchants = false;
       if (e.unauthorized) { APP.auth.logout(); return; }
-      U.toast(e.message, 'err');
+      D.state.merchantError = 'Could not load merchants: ' + e.message;
+      renderLeftList();
     }
   }
 
   async function selectMerchant(id) {
+    if (D.state.selectedId !== id) D.state.activeSection = 'invoices';
     D.state.selectedId = id;
     renderLeftList();
     renderRight();
@@ -123,17 +153,55 @@
 
     const status = U.el('div', {});
     statusSection(status, m);
-    const wallets = U.el('div', {});
-    walletSection(wallets, m);
-    const keys = U.el('div', {});
-    if (D.keysSection) D.keysSection(keys, m);
-    const invoices = U.el('div', {});
-    if (D.invoicesSection) D.invoicesSection(invoices, m);
-
     host.appendChild(status);
-    host.appendChild(wallets);
-    host.appendChild(keys);
-    host.appendChild(invoices);
+
+    const sections = [
+      { id: 'invoices', label: 'Invoices', render: D.invoicesSection },
+      { id: 'wallets', label: 'Receiving wallets', render: walletSection },
+      { id: 'keys', label: 'API keys', render: D.keysSection },
+    ];
+    const tablist = U.el('div', { class: 'section-tabs', role: 'tablist', 'aria-label': 'Merchant settings' });
+    const panel = U.el('div', { id: 'merchant-section-panel', role: 'tabpanel', class: 'section-panel' });
+
+    function showSection(id) {
+      D.state.activeSection = id;
+      U.clear(panel);
+      for (const section of sections) {
+        const selected = section.id === id;
+        const button = tablist.querySelector('[data-section="' + section.id + '"]');
+        button.setAttribute('aria-selected', String(selected));
+        button.classList.toggle('active', selected);
+        if (selected && section.render) section.render(panel, m);
+      }
+      panel.setAttribute('aria-labelledby', 'merchant-tab-' + id);
+    }
+
+    sections.forEach((section, index) => {
+      const button = U.el('button', {
+        id: 'merchant-tab-' + section.id,
+        type: 'button',
+        role: 'tab',
+        class: 'section-tab',
+        'data-section': section.id,
+        'aria-controls': 'merchant-section-panel',
+        'aria-selected': 'false',
+        onclick: () => showSection(section.id),
+      }, section.label);
+      button.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        const next = sections[(index + (event.key === 'ArrowRight' ? 1 : sections.length - 1)) % sections.length];
+        tablist.querySelector('[data-section="' + next.id + '"]').focus();
+        showSection(next.id);
+      });
+      tablist.appendChild(button);
+    });
+    host.appendChild(tablist);
+    host.appendChild(panel);
+    const activeSection = sections.some((section) => section.id === D.state.activeSection)
+      ? D.state.activeSection
+      : 'invoices';
+    showSection(activeSection);
   }
 
   // ---- Status / approval ----

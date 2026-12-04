@@ -41,18 +41,22 @@
       if (m.status === 'suspended') {
         card.appendChild(U.el('div', { class: 'callout err', style: 'margin-top:10px' }, 'Merchant is suspended — invoice creation is disabled.'));
       } else {
-        const amount = U.el('input', { placeholder: 'Amount in USDC, e.g. 25.50', inputmode: 'decimal' });
-        const desc = U.el('input', { placeholder: 'Description (customer-facing, optional)' });
-        const extId = U.el('input', { placeholder: 'External ID (optional, ≤120)' });
-        const idem = U.el('input', { placeholder: 'Idempotency key', value: genKey() });
+        const amountId = 'invoice-amount-' + m.id;
+        const descriptionId = 'invoice-description-' + m.id;
+        const externalId = 'invoice-external-id-' + m.id;
+        const idempotencyId = 'invoice-idempotency-' + m.id;
+        const amount = U.el('input', { id: amountId, placeholder: 'e.g. 25.50', inputmode: 'decimal', autocomplete: 'off' });
+        const desc = U.el('input', { id: descriptionId, placeholder: 'Optional' });
+        const extId = U.el('input', { id: externalId, placeholder: 'Optional', maxlength: '120' });
+        const idem = U.el('input', { id: idempotencyId, value: genKey(), autocomplete: 'off' });
         const createBtn = U.el('button', { class: 'btn primary', text: 'Create invoice' });
         card.appendChild(U.el('div', { class: 'row', style: 'margin-top:10px' },
-          U.el('div', {}, U.el('label', { text: 'Amount (USDC)' }), amount),
-          U.el('div', {}, U.el('label', { text: 'Description' }), desc),
+          U.el('div', {}, U.el('label', { for: amountId, text: 'Amount (USDC)' }), amount),
+          U.el('div', {}, U.el('label', { for: descriptionId, text: 'Description' }), desc),
         ));
         card.appendChild(U.el('div', { class: 'row', style: 'margin-top:4px' },
-          U.el('div', {}, U.el('label', { text: 'External ID' }), extId),
-          U.el('div', {}, U.el('label', { text: 'Idempotency key' }), idem),
+          U.el('div', {}, U.el('label', { for: externalId, text: 'External ID' }), extId),
+          U.el('div', {}, U.el('label', { for: idempotencyId, text: 'Idempotency key' }), idem),
         ));
         card.appendChild(createBtn);
         card.appendChild(U.el('div', { class: 'hint' }, 'The idempotency key makes retries safe: the same key + same amount returns the same invoice.'));
@@ -91,9 +95,21 @@
 
     async function loadList() {
       U.clear(listHost);
+      listHost.setAttribute('aria-busy', 'true');
+      listHost.appendChild(U.el('div', { class: 'muted small', role: 'status' }, 'Loading invoices…'));
       let data;
       try { data = await api.call('/v1/merchants/' + m.id + '/invoices'); }
-      catch (e) { listHost.appendChild(U.el('div', { class: 'hint' }, 'Could not load invoices: ' + e.message)); return; }
+      catch (e) {
+        U.clear(listHost);
+        listHost.appendChild(U.el('div', { class: 'callout err', role: 'alert' }, 'Could not load invoices: ' + e.message));
+        const retry = U.el('button', { class: 'btn sm', text: 'Retry' });
+        retry.addEventListener('click', loadList);
+        listHost.appendChild(retry);
+        listHost.setAttribute('aria-busy', 'false');
+        return;
+      }
+      U.clear(listHost);
+      listHost.setAttribute('aria-busy', 'false');
       const items = data.data || [];
       if (!items.length) { listHost.appendChild(U.el('div', { class: 'muted small' }, 'No invoices yet.')); return; }
       const ul = U.el('ul', { class: 'list' });
@@ -102,18 +118,21 @@
     }
 
     function invoiceRow(inv) {
-      const details = U.el('div', { style: 'display:none;margin-top:10px' });
-      const toggle = U.el('button', { class: 'btn ghost sm', text: 'Details' });
+      const detailsId = 'invoice-details-' + inv.id;
+      const details = U.el('div', { id: detailsId, class: 'invoice-details', style: 'display:none;margin-top:10px' });
+      const toggle = U.el('button', { type: 'button', class: 'btn ghost sm', 'aria-controls': detailsId, 'aria-expanded': 'false', text: 'Details' });
       toggle.addEventListener('click', () => {
         const showing = details.style.display !== 'none';
         details.style.display = showing ? 'none' : 'block';
         toggle.textContent = showing ? 'Details' : 'Hide';
+        toggle.setAttribute('aria-expanded', String(!showing));
       });
-      const linkBtn = U.el('button', { class: 'btn sm', text: 'Checkout link' });
+      const linkBtn = U.el('button', { type: 'button', class: 'btn sm', text: 'Copy checkout link', disabled: !checkoutPageLink(inv) });
       linkBtn.addEventListener('click', async () => {
         const link = checkoutPageLink(inv);
+        if (!link) return;
         try { await navigator.clipboard.writeText(link); U.toast('Checkout link copied.', 'ok'); }
-        catch (e) { window.open(link, '_blank'); }
+        catch (e) { U.toast('Copy failed — open invoice details to copy the link manually.', 'err'); }
       });
       const row = U.el('li', { class: 'mrow', style: 'flex-wrap:wrap' },
         U.el('div', { class: 'grow' },
@@ -139,8 +158,10 @@
       details.appendChild(U.el('div', { class: 'callout warn', style: 'margin-top:10px' }, inv.warning || (inv.test_mode
         ? 'Devnet test only — tokens have no financial value.'
         : 'Mainnet uses real USDC with financial value. Verify every payment in your wallet before approving.')));
-      const openBtn = U.el('button', { class: 'btn sm', style: 'margin-top:10px', text: 'Open checkout page' });
-      openBtn.addEventListener('click', () => { location.hash = '#/checkout/' + encodeURIComponent(pageLink.split('/checkout/').pop()); });
+      const openBtn = U.el('button', { type: 'button', class: 'btn sm', style: 'margin-top:10px', text: 'Open checkout page', disabled: !pageLink });
+      openBtn.addEventListener('click', () => {
+        if (pageLink) location.hash = '#/checkout/' + encodeURIComponent(pageLink.split('/checkout/').pop());
+      });
       details.appendChild(openBtn);
 
       return row;

@@ -31,6 +31,10 @@ body {
 }
 a { color: var(--teal-2); text-decoration: none; }
 a:hover { text-decoration: underline; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 3px solid var(--teal-2);
+  outline-offset: 3px;
+}
 code, .mono { font-family: var(--mono); font-size: 0.92em; }
 
 /* ---- Boot ---- */
@@ -91,7 +95,7 @@ input, select, textarea {
   width: 100%; background: var(--navy-2); color: var(--txt); border: 1px solid var(--line);
   border-radius: 10px; padding: 10px 12px; font-size: 14px; font-family: inherit;
 }
-input:focus, select:focus, textarea:focus { outline: none; border-color: var(--teal); }
+input:focus, select:focus, textarea:focus { border-color: var(--teal-2); }
 textarea { resize: vertical; min-height: 70px; }
 .row { display: flex; gap: 10px; }
 .row > * { flex: 1; }
@@ -103,6 +107,21 @@ textarea { resize: vertical; min-height: 70px; }
 .list li:last-child { border-bottom: 0; }
 .mrow { display: flex; align-items: center; gap: 10px; }
 .mrow .grow { flex: 1; min-width: 0; }
+.invoice-details { flex-basis: 100%; }
+.merchant-select {
+  display: flex; width: 100%; align-items: center; gap: 10px; text-align: left;
+  padding: 10px; border: 1px solid transparent; border-radius: 10px;
+  background: transparent; color: var(--txt); font: inherit; cursor: pointer;
+}
+.merchant-select:hover, .merchant-select.active { background: rgba(13, 148, 136, 0.1); border-color: var(--line); }
+.merchant-select .grow { flex: 1; min-width: 0; }
+.merchant-meta { display: block; }
+.section-tabs { display: flex; gap: 6px; margin: 16px 0 12px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.section-tab { flex: 0 0 auto; padding: 10px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--mut); font: inherit; font-weight: 650; cursor: pointer; }
+.section-tab:hover, .section-tab.active { color: var(--txt); }
+.section-tab.active { border-bottom-color: var(--teal-2); }
+.section-tab[aria-selected="true"] { color: var(--txt); }
+.section-panel[aria-busy="true"] { opacity: 0.7; }
 .status { font-size: 11.5px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
 .status.draft { color: var(--mut); }
 .status.pending { color: var(--amber); border-color: #78570f; }
@@ -136,6 +155,7 @@ textarea { resize: vertical; min-height: 70px; }
 /* ---- Checkout ---- */
 .checkout-wrap { min-height: 100vh; display: flex; align-items: flex-start; justify-content: center; padding: 40px 20px; }
 .checkout-card { width: 100%; max-width: 460px; text-align: center; }
+.checkout-warning { text-align: left; }
 .checkout-merchant { font-size: 20px; font-weight: 700; margin: 0 0 2px; }
 .checkout-amount { font-size: 40px; font-weight: 800; letter-spacing: 0.5px; margin: 6px 0; }
 .checkout-amount .cur { color: var(--teal-2); font-size: 24px; vertical-align: top; margin-right: 4px; }
@@ -143,6 +163,9 @@ textarea { resize: vertical; min-height: 70px; }
 .qr-box { background: #fff; border-radius: 16px; padding: 16px; width: 260px; height: 260px; margin: 16px auto; display: flex; align-items: center; justify-content: center; }
 .qr-box img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
 .qr-fallback { font-family: var(--mono); font-size: 11px; color: #111; word-break: break-all; padding: 8px; }
+.payment-url { background: var(--navy-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-height: 38px; text-align: left; }
+.checkout-pay-hint { margin: 10px 0; }
+.checkout-actions { margin-top: 14px; }
 .pay-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; text-align: left; margin: 14px 0; font-size: 13px; }
 .pay-meta .k { color: var(--mut); }
 .countdown { font-weight: 700; }
@@ -155,6 +178,7 @@ textarea { resize: vertical; min-height: 70px; }
 }
 .toast.err { border-color: #7f1d1d; color: #fca5a5; }
 .toast.ok { border-color: #14532d; color: #bbf7d0; }
+.toast.info { border-color: #3730a3; color: #c7d2fe; }
 
 .kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid rgba(51,65,85,0.4); font-size: 13.5px; }
 .kv:last-child { border-bottom: 0; }
@@ -163,3 +187,27 @@ textarea { resize: vertical; min-height: 70px; }
 
 .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.25); border-top-color: currentColor; border-radius: 50%; animation: spin 0.7s linear infinite; vertical-align: -2px; margin-right: 6px; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 620px) {
+  .topbar { position: static; flex-wrap: wrap; gap: 8px; padding: 12px 14px; }
+  .topbar .spacer { display: none; }
+  .wrap { padding: 14px; }
+  .grid { gap: 14px; }
+  .row { flex-direction: column; gap: 4px; }
+  .checkout-wrap { padding: 16px 12px; }
+  .checkout-card { padding: 14px; }
+  .checkout-amount { font-size: 34px; }
+  .qr-box { width: min(260px, 100%); height: auto; aspect-ratio: 1; }
+  .checkout-actions { flex-direction: column; }
+  .kv { align-items: flex-start; }
+  .kv .v { max-width: 68%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
