@@ -51,6 +51,8 @@
     // OIDC authorization-code callback (origin/callback?code=..&state=..)
     const callbackParams = new URLSearchParams(location.search);
     if (callbackParams.has('code') || callbackParams.has('error')) {
+      // Handle the exchange's #/merchant or #/login redirect with a normal route.
+      window.addEventListener('hashchange', route);
       APP.auth.handleCallback(); // redirects to #/merchant or #/login
       return;
     }
