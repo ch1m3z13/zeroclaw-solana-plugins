@@ -10,7 +10,11 @@
     const isOwner = (D.state.role || '') === 'owner';
     const card = U.el('div', { class: 'card' },
       U.el('h2', {}, U.el('span', { class: 'hicon' }, '🔑'), 'API keys'),
-      U.el('p', { class: 'sub' }, 'Merchant-bound keys for programmatic invoice access. <code>read</code> = read merchant + invoices; <code>write</code> = read + create invoices. Keys cannot sign transactions or change the configured network.'),
+      U.el('p', { class: 'sub' },
+        'Merchant-bound keys for programmatic invoice access. ',
+        U.el('code', {}, 'read'), ' = read merchant + invoices; ',
+        U.el('code', {}, 'write'), ' = read + create invoices. Keys cannot sign transactions or change the configured network.',
+      ),
     );
     host.appendChild(card);
 
@@ -77,16 +81,23 @@
             ),
             U.el('div', { class: 'muted small' }, 'Created ' + U.fmtDate(k.created_at) + (revoked ? ' · revoked ' + U.fmtDate(k.revoked_at) : '')),
           ),
-          revoked ? null : U.el('button', { class: 'btn danger sm', text: 'Revoke', onclick: () => revoke(k.id) }),
+          revoked ? null : U.el('button', { class: 'btn danger sm', text: 'Revoke', onclick: () => revoke(k) }),
         );
         ul.appendChild(row);
       }
       listHost.appendChild(ul);
     }
 
-    async function revoke(id) {
+    async function revoke(k) {
+      const confirmed = await U.confirmAction({
+        title: 'Revoke API key?',
+        body: '“' + k.name + '” stops working immediately. Any request signed with it will start failing.',
+        confirmLabel: 'Revoke key',
+        danger: true,
+      });
+      if (!confirmed) return;
       try {
-        await api.call('/v1/merchants/' + m.id + '/api-keys/' + id, { method: 'DELETE' });
+        await api.call('/v1/merchants/' + m.id + '/api-keys/' + k.id, { method: 'DELETE' });
         U.toast('Key revoked.', 'ok');
         loadList();
       } catch (e) { U.toast(e.message, 'err'); }

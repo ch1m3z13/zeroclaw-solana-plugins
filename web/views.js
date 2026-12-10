@@ -5,24 +5,15 @@
   const U = APP.util;
   const cfg = window.APP_CONFIG;
   const api = APP.api;
-  const qrGenerations = new WeakMap();
 
-  function networkLabel(network) {
-    return network === 'devnet' ? 'Solana devnet' : network === 'mainnet-beta' ? 'Solana mainnet' : 'Solana';
-  }
-
-  function statusClass(status) {
-    return status === 'pending' ? 'pending-pay' : status;
-  }
-
-  function topbar(active) {
+  function topbar() {
     const sub = APP.auth.getSub();
-    const network = APP.networkInfo?.network || cfg.network;
+    const network = U.network();
     const opLink = APP.auth.isOperator()
       ? U.el('a', { href: '#/operator', class: 'btn sm ghost', text: 'Operator console' })
       : null;
     return U.el('header', { class: 'topbar' },
-      U.el('div', { class: 'brand' }, U.el('span', { class: 'mark' }, '◈'), 'Solana Payments'),
+      U.el('div', { class: 'brand' }, U.el('span', { class: 'mark' }, U.mark(20)), 'Tender'),
       U.el('span', {
         class: 'badge ' + (network === 'devnet' ? 'devnet' : 'mainnet'),
       }, network === 'devnet' ? 'DEVNET · test only' : 'MAINNET · real funds'),
@@ -35,14 +26,16 @@
 
   // ---- Login ----
   function login() {
+    U.setTitle('Sign in');
+    const network = U.network();
     return U.el('div', { class: 'auth-wrap' },
       U.el('div', { class: 'card auth-card' },
         U.el('div', { class: 'auth-hero' },
-          U.el('div', { class: 'mark' }, '◈'),
-          U.el('h1', { text: 'Solana Payments' }),
-          U.el('p', { text: 'Non-custodial USDC invoicing. Verify every payment in your wallet before approving.' }),
+          U.el('div', { class: 'mark' }, U.mark(44)),
+          U.el('h1', { text: 'Tender' }),
+          U.el('p', { text: 'USDC invoices that close themselves. Non-custodial, verified on Solana.' }),
         ),
-        U.el('div', { class: 'callout warn' }, cfg.network === 'devnet'
+        U.el('div', { class: 'callout warn' }, network === 'devnet'
           ? 'Devnet test deployment only. Tokens have no financial value. The separate reconciliation worker updates invoice status from finalized transactions.'
           : 'Mainnet uses real USDC with financial value. Carefully verify the amount, recipient, and network in your wallet. Invoice status is updated by the separate reconciliation worker.'),
         U.el('button', { class: 'btn primary block', onclick: APP.auth.startLogin, text: 'Sign in to continue' }),
@@ -53,41 +46,67 @@
   }
 
   // ---- Public checkout (customer) ----
-  function renderQr(container, text) {
-    const generation = (qrGenerations.get(container) || 0) + 1;
-    qrGenerations.set(container, generation);
-    U.clear(container);
-    if (!text) {
-      container.appendChild(U.el('div', { class: 'qr-fallback' }, 'A payment request is not available for this invoice.'));
-      return;
-    }
-    if (window.QRCode && window.QRCode.toDataURL) {
-      try {
-        window.QRCode.toDataURL(text, { width: 480, margin: 1, color: { dark: '#0b1220', light: '#ffffff' } })
-          .then((url) => {
-            if (qrGenerations.get(container) === generation) {
-              container.appendChild(U.el('img', { src: url, alt: 'Solana Pay QR code' }));
-            }
-          })
-          .catch(() => { if (qrGenerations.get(container) === generation) fallback(); });
-      } catch (e) {
-        fallback();
+  // QR is drawn locally from the vendored encoder as a crisp SVG. No canvas, no
+  // network request, no third-party CDN on a page the customer pays from.
+  function qrSvg(text) {
+    if (!text || typeof window.qrcode !== 'function') return null;
+    try {
+      const qr = window.qrcode(0, 'M');
+      qr.addData(text);
+      qr.make();
+      const count = qr.getModuleCount();
+      const margin = 2;
+      const extent = count + margin * 2;
+      let d = '';
+      for (let row = 0; row < count; row += 1) {
+        for (let col = 0; col < count; col += 1) {
+          if (qr.isDark(row, col)) d += 'M' + (col + margin) + ' ' + (row + margin) + 'h1v1h-1z';
+        }
       }
-    } else fallback();
-    function fallback() {
-      U.clear(container);
-      container.appendChild(U.el('div', { class: 'qr-fallback' }, 'QR unavailable — copy the solana: URL below and open it in a wallet on ' + networkLabel(cfg.network) + '.'));
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 ' + extent + ' ' + extent);
+      svg.setAttribute('shape-rendering', 'crispEdges');
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', 'Solana Pay payment QR code');
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('fill', '#0b1220');
+      svg.appendChild(path);
+      return svg;
+    } catch (e) {
+      return null;
     }
+  }
+
+  function renderQr(container, text) {
+    U.clear(container);
+    const svg = qrSvg(text);
+    if (svg) {
+      container.appendChild(svg);
+      return true;
+    }
+    container.appendChild(U.el('div', { class: 'qr-fallback' },
+      'QR unavailable — copy the solana: URL below and open it in a wallet on '
+      + U.networkLabel(U.network()) + '.'));
+    return false;
+  }
+
+  function explorerTxUrl(network, signature) {
+    const cluster = network === 'devnet' ? '?cluster=devnet' : '';
+    return 'https://solscan.io/tx/' + encodeURIComponent(signature) + cluster;
   }
 
   function checkout(token) {
     const root = U.el('div', { class: 'checkout-wrap' });
     const card = U.el('div', { class: 'card checkout-card' });
     root.appendChild(card);
+    U.setTitle('Checkout');
 
-    const warn = U.el('div', { class: 'callout warn checkout-warning' }, cfg.network === 'devnet'
-      ? 'DEVNET TEST ONLY — manually switch your wallet to devnet. These tokens have no financial value.'
-      : 'MAINNET — this invoice uses real USDC with financial value. Verify the amount, recipient, and network in your wallet before approving.');
+    // The warning is network-specific, so it stays hidden until the invoice says
+    // which network it is on. A flash of the wrong warning is worse than none.
+    const warn = U.el('div', { class: 'callout warn checkout-warning', hidden: true });
+
     card.appendChild(warn);
 
     const amountEl = U.el('div', { class: 'checkout-amount' }, U.el('span', { class: 'cur' }, 'USDC'), '…');
@@ -95,22 +114,24 @@
     const descEl = U.el('p', { class: 'checkout-desc' }, '');
     const statusEl = U.el('span', { class: 'status', role: 'status', 'aria-live': 'polite' }, 'Loading');
     const expiryValue = U.el('span', { class: 'v countdown' }, '—');
-    const expiryEl = U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Expires in'), expiryValue);
+    const expiryEl = U.el('div', { class: 'kv', hidden: true }, U.el('span', { class: 'k' }, 'Expires in'), expiryValue);
     const recipientValue = U.el('span', { class: 'v' }, '—');
     const recipientEl = U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Recipient'), recipientValue);
     const referenceValue = U.el('span', { class: 'v' }, '—');
     const refEl = U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Reference'), referenceValue);
     const meta = U.el('div', { class: 'pay-meta' },
-      U.el('div', {}, U.el('div', { class: 'k muted' }, 'Network'), U.el('div', { 'data-network': 'network' }, networkLabel(cfg.network))),
+      U.el('div', {}, U.el('div', { class: 'k muted' }, 'Network'), U.el('div', { 'data-network': 'network' }, 'Checking…')),
       U.el('div', {}, U.el('div', { class: 'k muted' }, 'Asset'), U.el('div', {}, 'USDC (6 decimals)')),
     );
-    const qrBox = U.el('div', { class: 'qr-box', role: 'img', 'aria-label': 'Payment QR code' }, U.el('div', { class: 'muted small', text: 'Loading QR…' }));
-    const urlBox = U.el('div', { class: 'mono-sm payment-url', 'aria-label': 'Solana Pay URL' }, '');
-    const actions = U.el('div', { class: 'row checkout-actions' });
+    const qrBox = U.el('div', { class: 'qr-box', role: 'img', 'aria-label': 'Payment QR code', hidden: true });
+    const urlBox = U.el('div', { class: 'mono-sm payment-url', 'aria-label': 'Solana Pay URL', hidden: true }, '');
+    const note = U.el('div', { class: 'callout info', hidden: true });
+    const receiptEl = U.el('div', { class: 'receipt', hidden: true });
+    const actions = U.el('div', { class: 'row checkout-actions', hidden: true });
     const payBtn = U.el('button', { class: 'btn primary', text: 'Open payment request' });
     const copyBtn = U.el('button', { class: 'btn', text: 'Copy solana: URL' });
     actions.appendChild(payBtn); actions.appendChild(copyBtn);
-    const payHint = U.el('p', { class: 'hint checkout-pay-hint', text: 'Open the request in your wallet or scan the QR code. Verify the network, amount, and recipient before approving. The reconciliation worker confirms payment; this page never submits a transaction.' });
+    const payHint = U.el('p', { class: 'hint checkout-pay-hint', hidden: true, text: 'Open the request in your wallet or scan the QR code. Verify the network, amount, and recipient before approving. The reconciliation worker confirms payment; this page never submits a transaction.' });
     const errorEl = U.el('div', { class: 'callout err', role: 'alert', hidden: true });
     const retryBtn = U.el('button', { class: 'btn sm', text: 'Retry status check', hidden: true });
 
@@ -121,6 +142,8 @@
     card.appendChild(meta);
     card.appendChild(qrBox);
     card.appendChild(urlBox);
+    card.appendChild(note);
+    card.appendChild(receiptEl);
     card.appendChild(actions);
     card.appendChild(payHint);
     card.appendChild(errorEl);
@@ -151,7 +174,7 @@
       }
       const seconds = Math.floor((deadline - Date.now()) / 1000);
       if (seconds <= 0) {
-        expiryValue.textContent = 'Deadline passed — confirming status';
+        expiryValue.textContent = 'Confirming status…';
         clearInterval(countdownTimer);
         return;
       }
@@ -163,17 +186,68 @@
 
     function setPaymentRequest(url, status) {
       payUrl = url || '';
-      payBtn.disabled = !payUrl;
-      copyBtn.disabled = !payUrl;
-      const reason = status === 'paid'
-        ? 'Invoice paid — no payment request is available.'
-        : status === 'review_required'
-          ? 'Payment under review — no new payment request is available.'
-          : status === 'expired'
-            ? 'Invoice expired — no payment request is available.'
-            : 'No payment request is available for this invoice.';
-      urlBox.textContent = payUrl || reason;
-      renderQr(qrBox, payUrl);
+      const payable = !!payUrl;
+      payBtn.disabled = !payable;
+      copyBtn.disabled = !payable;
+      actions.hidden = !payable;
+      payHint.hidden = !payable;
+      qrBox.hidden = !payable;
+      urlBox.hidden = !payable;
+      if (payable) {
+        urlBox.textContent = payUrl;
+        renderQr(qrBox, payUrl);
+        note.hidden = true;
+        return;
+      }
+      U.clear(qrBox);
+      urlBox.textContent = '';
+      note.hidden = status === 'invalid';
+      if (status === 'paid') {
+        note.className = 'callout ok';
+        note.textContent = 'Payment received. The reconciliation worker confirmed this invoice from a finalized transaction; keep this page for your records.';
+      } else if (status === 'review_required') {
+        note.className = 'callout warn';
+        note.textContent = 'A payment was received but needs review before this invoice is marked paid. Do not send another payment — contact the merchant.';
+      } else if (status === 'expired') {
+        note.className = 'callout info';
+        note.textContent = 'This invoice expired and can no longer be paid. Ask the merchant for a new checkout link.';
+      } else {
+        note.className = 'callout info';
+        note.textContent = 'No payment request is available for this invoice.';
+      }
+    }
+
+    // A settled invoice shows proof, not a dead payment form: the persisted
+    // receipt, the slot, and an independent explorer link.
+    function renderReceipt(c) {
+      U.clear(receiptEl);
+      const receipt = c.payment_receipt;
+      if (c.status !== 'paid' || !receipt) {
+        receiptEl.hidden = true;
+        return;
+      }
+      receiptEl.hidden = false;
+      receiptEl.appendChild(U.el('div', { class: 'kv' },
+        U.el('span', { class: 'k' }, 'Settled'),
+        U.el('span', { class: 'v' }, U.fmtDate(receipt.block_time))));
+      if (receipt.slot != null) {
+        receiptEl.appendChild(U.el('div', { class: 'kv' },
+          U.el('span', { class: 'k' }, 'Slot'),
+          U.el('span', { class: 'v' }, String(receipt.slot))));
+      }
+      if (receipt.overpaid) {
+        receiptEl.appendChild(U.el('div', { class: 'callout warn' },
+          'More than the invoice amount was received, so this payment also carries a review flag.'));
+      }
+      if (receipt.signature) {
+        receiptEl.appendChild(U.el('a', {
+          class: 'receipt-link',
+          href: explorerTxUrl(currentNetwork, receipt.signature),
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          text: 'View transaction on Solscan',
+        }));
+      }
     }
 
     function scheduleRetry(delay) {
@@ -195,33 +269,42 @@
         merchantEl.textContent = c.merchant_name || 'Merchant';
         U.clear(amountEl);
         amountEl.appendChild(U.el('span', { class: 'cur' }, 'USDC'));
-        amountEl.appendChild(document.createTextNode(c.amount));
+        amountEl.appendChild(document.createTextNode(U.fmtAmount(c.amount)));
         descEl.textContent = c.description || '';
-        statusEl.textContent = c.status;
-        statusEl.className = 'status ' + statusClass(c.status);
+        statusEl.textContent = U.statusLabel(c.status);
+        statusEl.className = 'status ' + U.statusTone(c.status);
         recipientValue.textContent = U.shortAddr(c.recipient);
         recipientValue.title = c.recipient || '';
         referenceValue.textContent = c.reference || '—';
         warn.textContent = c.warning || (c.test_mode
           ? 'DEVNET TEST ONLY — these tokens have no financial value.'
           : 'MAINNET — this invoice uses real USDC with financial value. Verify the amount, recipient, and network in your wallet before approving.');
+        warn.hidden = false;
         const networkEl = card.querySelector('[data-network]');
-        if (networkEl) networkEl.textContent = networkLabel(network);
+        if (networkEl) networkEl.textContent = U.networkLabel(network);
+        U.setTitle(U.fmtAmount(c.amount) + ' USDC — ' + (c.merchant_name || 'Merchant'));
         setPaymentRequest(c.solana_pay_url, c.status);
+        renderReceipt(c);
         errorEl.hidden = true;
         retryDelay = 10000;
         clearInterval(countdownTimer);
-        updateCountdown();
-        if (Date.parse(expiresAt) > Date.now()) countdownTimer = setInterval(updateCountdown, 1000);
-        if (c.status === 'pending') scheduleRetry(10000);
+        expiryEl.hidden = c.status !== 'pending' || !Number.isFinite(Date.parse(expiresAt));
+        if (c.status === 'pending') {
+          updateCountdown();
+          if (Date.parse(expiresAt) > Date.now()) countdownTimer = setInterval(updateCountdown, 1000);
+          scheduleRetry(10000);
+        }
       } catch (e) {
         if (e.status === 404) {
           merchantEl.textContent = 'Invoice not found';
           amountEl.textContent = '';
           statusEl.textContent = 'Invalid link';
           statusEl.className = 'status rejected';
+          expiryEl.hidden = true;
+          U.setTitle('Checkout link not found');
           clearInterval(countdownTimer);
           setPaymentRequest('', 'invalid');
+          renderReceipt({ status: 'invalid' });
           expiryValue.textContent = '—';
           errorEl.textContent = 'This checkout link is not valid or was revoked.';
           errorEl.hidden = false;
@@ -239,7 +322,7 @@
 
     payBtn.addEventListener('click', async () => {
       if (!payUrl) return;
-      U.toast('Confirm ' + networkLabel(currentNetwork) + ', amount, and recipient in your wallet.', 'info');
+      U.toast('Confirm ' + U.networkLabel(currentNetwork) + ', amount, and recipient in your wallet.', 'info');
       location.href = payUrl;
     });
     retryBtn.addEventListener('click', load);
@@ -266,6 +349,7 @@
 
   // ---- Operator console ----
   function operator() {
+    U.setTitle('Operator console');
     const root = U.el('div', {});
     root.appendChild(topbar('operator'));
     const wrap = U.el('div', { class: 'wrap' });
@@ -305,7 +389,7 @@
           U.el('div', { class: 'grow' },
             U.el('div', { class: 'mrow' },
               U.el('strong', { text: m.name }),
-              U.el('span', { class: 'status ' + m.status }, m.status),
+              U.el('span', { class: 'status ' + U.statusTone(m.status) }, U.statusLabel(m.status)),
             ),
             U.el('div', { class: 'muted mono-sm', style: 'margin-top:4px' }, m.id),
             U.el('div', { class: 'hint' }, 'Requested: ' + U.fmtDate(m.requested_at)),
@@ -321,6 +405,17 @@
         async function review(id, decision) {
           const n = note.value.trim();
           if (!n) { U.toast('A review note is required.', 'err'); return; }
+          if (decision !== 'approve') {
+            const confirmed = await U.confirmAction({
+              title: (decision === 'suspend' ? 'Suspend ' : 'Reject ') + m.name + '?',
+              body: decision === 'suspend'
+                ? 'The merchant keeps its data but loses invoice creation and wallet verification until an operator restores it.'
+                : 'The merchant returns to a rejected state and must request approval again. The note you wrote is recorded with the decision.',
+              confirmLabel: decision === 'suspend' ? 'Suspend merchant' : 'Reject merchant',
+              danger: true,
+            });
+            if (!confirmed) return;
+          }
           try {
             await api.call('/v1/operator/merchants/' + id + '/review', { method: 'POST', body: { decision, note: n } });
             U.toast('Recorded: ' + decision + '.', 'ok');

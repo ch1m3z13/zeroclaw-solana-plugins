@@ -19,6 +19,8 @@
 }
 
 * { box-sizing: border-box; }
+/* Author `display` rules must not resurrect an element with the hidden attribute. */
+[hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
 body {
   font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -52,7 +54,9 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
   border-bottom: 1px solid var(--line);
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.2px; }
-.brand .mark { color: var(--teal-2); font-size: 20px; }
+.brand .mark { color: var(--txt); font-size: 20px; }
+.brand .mark svg, .auth-hero .mark svg, .boot-mark svg { display: block; }
+.auth-hero .mark svg { margin: 0 auto; }
 .badge {
   font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; font-weight: 700;
   padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line);
@@ -148,7 +152,7 @@ textarea { resize: vertical; min-height: 70px; }
 .auth-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
 .auth-card { width: 100%; max-width: 440px; }
 .auth-hero { text-align: center; margin-bottom: 20px; }
-.auth-hero .mark { font-size: 46px; color: var(--teal-2); }
+.auth-hero .mark { color: var(--txt); font-size: 46px; }
 .auth-hero h1 { margin: 8px 0 4px; font-size: 22px; }
 .auth-hero p { color: var(--mut); margin: 0; font-size: 14px; }
 
@@ -161,14 +165,17 @@ textarea { resize: vertical; min-height: 70px; }
 .checkout-amount .cur { color: var(--teal-2); font-size: 24px; vertical-align: top; margin-right: 4px; }
 .checkout-desc { color: var(--mut); margin: 0 0 18px; font-size: 14px; min-height: 20px; }
 .qr-box { background: #fff; border-radius: 16px; padding: 16px; width: 260px; height: 260px; margin: 16px auto; display: flex; align-items: center; justify-content: center; }
+.qr-box svg { width: 100%; height: 100%; display: block; }
 .qr-box img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
 .qr-fallback { font-family: var(--mono); font-size: 11px; color: #111; word-break: break-all; padding: 8px; }
 .payment-url { background: var(--navy-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-height: 38px; text-align: left; }
 .checkout-pay-hint { margin: 10px 0; }
 .checkout-actions { margin-top: 14px; }
+.receipt-link { display: inline-block; margin-top: 10px; font-size: 13px; }
 .pay-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; text-align: left; margin: 14px 0; font-size: 13px; }
 .pay-meta .k { color: var(--mut); }
-.countdown { font-weight: 700; }
+.countdown { font-weight: 700; word-break: normal; }
+.list strong, .checkout-amount, .kv .v { font-variant-numeric: tabular-nums; }
 
 /* ---- Toast ---- */
 .toast {
@@ -184,6 +191,17 @@ textarea { resize: vertical; min-height: 70px; }
 .kv:last-child { border-bottom: 0; }
 .kv .k { color: var(--mut); }
 .kv .v { text-align: right; word-break: break-all; font-family: var(--mono); font-size: 12.5px; }
+
+/* ---- Confirm dialog ---- */
+dialog.confirm {
+  border: 1px solid var(--line); background: var(--slate); color: var(--txt);
+  border-radius: var(--radius); padding: 20px; width: min(420px, calc(100vw - 32px));
+  box-shadow: var(--shadow);
+}
+dialog.confirm::backdrop { background: rgba(4, 8, 16, 0.62); }
+dialog.confirm h3 { margin: 0 0 6px; font-size: 16px; }
+dialog.confirm p { margin: 0 0 18px; color: var(--mut); font-size: 13.5px; }
+dialog.confirm .actions { display: flex; gap: 10px; justify-content: flex-end; }
 
 .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.25); border-top-color: currentColor; border-radius: 50%; animation: spin 0.7s linear infinite; vertical-align: -2px; margin-right: 6px; }
 @keyframes spin { to { transform: rotate(360deg); } }

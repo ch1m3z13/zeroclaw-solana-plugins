@@ -3,21 +3,46 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Solana Payments</title>
-  <meta name="description" content="Create and manage non-custodial Solana USDC invoices." />
+  <title>Tender</title>
+  <meta name="description" content="USDC invoices that close themselves: a 30-minute exact-amount link, settlement verified from a finalized Solana transaction." />
   <meta name="theme-color" content="#0b1220" />
   <meta name="referrer" content="no-referrer" />
+  <!-- Link previews. Hash routes never reach the server, so these describe the
+       product, not an individual invoice. Deployments rewrite the relative
+       og:image to an absolute URL (see deploy/deploy.sh); crawlers require one. -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Tender" />
+  <meta property="og:title" content="Tender — USDC invoices that close themselves" />
+  <meta property="og:description" content="A 30-minute, exact-amount USDC link. Settlement is verified from a finalized Solana transaction by a separate worker. Non-custodial, no reconciliation." />
+  <meta property="og:image" content="/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Tender wordmark and a stamped paid invoice" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Tender — USDC invoices that close themselves" />
+  <meta name="twitter:description" content="A 30-minute, exact-amount USDC link. Settlement is verified from a finalized Solana transaction by a separate worker. Non-custodial, no reconciliation." />
+  <meta name="twitter:image" content="/og.png" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="stylesheet" href="/styles.css" />
-  <!-- QR encoder (UMD, global `QRCode`). Loaded from a CDN in the customer's
-       browser; if it fails to load the UI still shows a copyable solana: URL. -->
-  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"
-          onerror="window.__qrFailed=true"></script>
+  <!-- QR encoder. Vendored in this repo: a payment page must not need a
+       third-party CDN to draw the code the customer scans. If it is missing
+       the checkout still shows a copyable solana: URL. -->
+  <script src="/qr.js"></script>
 </head>
 <body>
   <div id="app" role="main" aria-busy="true">
     <div class="boot">
-      <div class="boot-mark">◈</div>
-      <div class="boot-text">Loading Solana Payments…</div>
+      <div class="boot-mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="44" height="44" aria-hidden="true">
+          <g transform="rotate(-8 32 32)">
+            <path d="M32 12 52 32 32 52 12 32Z" fill="none" stroke="#e2e8f0" stroke-width="4"/>
+            <path d="M32 26.5 37.5 32 32 37.5 26.5 32Z" fill="#14b8a6"/>
+          </g>
+        </svg>
+      </div>
+      <div class="boot-text">Loading Tender…</div>
     </div>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

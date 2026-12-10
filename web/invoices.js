@@ -21,13 +21,9 @@
     return null;
   }
 
-  function statusClass(status) {
-    return status === 'pending' ? 'pending-pay' : status;
-  }
-
   function invoicesSection(host, m) {
     const role = D.state.role || '';
-    const network = APP.networkInfo?.network || cfg.network;
+    const network = U.network();
     const networkLabel = network === 'devnet' ? 'Devnet' : 'Mainnet';
     const canCreate = role === 'owner' || role === 'admin';
     const card = U.el('div', { class: 'card' },
@@ -137,8 +133,8 @@
       const row = U.el('li', { class: 'mrow', style: 'flex-wrap:wrap' },
         U.el('div', { class: 'grow' },
           U.el('div', { class: 'mrow' },
-            U.el('strong', { text: U.fmtMoney(inv.amount) + ' USDC' }),
-            U.el('span', { class: 'status ' + statusClass(inv.status) }, inv.status),
+            U.el('strong', { text: U.fmtAmount(inv.amount) + ' USDC' }),
+            U.el('span', { class: 'status ' + U.statusTone(inv.status) }, U.statusLabel(inv.status)),
           ),
           U.el('div', { class: 'muted small', style: 'margin-top:3px' }, (inv.description ? '“' + inv.description + '” · ' : '') + 'created ' + U.fmtDate(inv.created_at)),
         ),
@@ -148,8 +144,8 @@
 
       // Detail body
       const pageLink = checkoutPageLink(inv);
-      details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Status'), U.el('span', { class: 'v' }, inv.status)));
-      details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Amount'), U.el('span', { class: 'v' }, inv.amount + ' USDC (' + inv.amount_base_units + ' base units)')));
+      details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Status'), U.el('span', { class: 'v' }, U.statusLabel(inv.status))));
+      details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Amount'), U.el('span', { class: 'v' }, U.fmtAmount(inv.amount) + ' USDC (' + inv.amount_base_units + ' base units)')));
       details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Recipient'), U.el('span', { class: 'v' }, inv.recipient)));
       details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Reference'), U.el('span', { class: 'v' }, inv.reference)));
       details.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Expires'), U.el('span', { class: 'v' }, U.fmtDate(inv.expires_at))));

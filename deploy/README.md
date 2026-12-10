@@ -119,6 +119,12 @@ curl -s https://pay.example.com/oidc/jwks.json | head
 The worker log must contain a successful devnet startup line. If it says the
 network is wrong, fix `SOLANA_RPC_URL`; do not bypass the check.
 
+`deploy.sh` also rewrites the frontend's `og:image` / `twitter:image` to
+`https://${DOMAIN}/og.png`, because link previews require an absolute URL. The
+Catalyst entrypoint does the same from `PUBLIC_ORIGIN`, defaulting to
+`FRONTEND_ORIGIN` — it is the same fact, so there is nothing extra to set in the
+container.
+
 Then open `https://pay.example.com` in a browser:
 
 1. Sign in as **Demo Owner**.

@@ -51,6 +51,9 @@ mkdir -p "${APP}/idp" "${APP}/web"
 cp "${STAGE}/solana-payments-hosted" "${APP}/solana-payments-hosted"
 cp "${STAGE}/idp/server.js"          "${APP}/idp/server.js"
 cp -r "${STAGE}/web/."               "${APP}/web/"
+# Link previews need absolute URLs, and the card describes the product rather
+# than an invoice: hash routes never reach a crawler.
+sed -i -e "s#content=\"/og.png\"#content=\"https://${DOMAIN}/og.png\"#g" "${APP}/web/index.html"
 chmod 0755 "${APP}/solana-payments-hosted"
 chown -R "${RUNUSER}:${RUNUSER}" "${APP}"
 

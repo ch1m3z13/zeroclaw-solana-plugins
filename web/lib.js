@@ -2,6 +2,9 @@
 (function () {
   'use strict';
   const APP = (window.APP = window.APP || {});
+  const cfg = window.APP_CONFIG;
+
+  const PRODUCT = 'Tender';
 
   const B58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 
@@ -110,6 +113,32 @@
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  // --- Brand mark ---
+  // The same tilted diamond as the avatar and the PAID seal, drawn as SVG so it
+  // is crisp at any size and inherits the surface colour.
+  function mark(size) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 64 64');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('width', String(size || 22));
+    svg.setAttribute('height', String(size || 22));
+    const group = document.createElementNS(NS, 'g');
+    group.setAttribute('transform', 'rotate(-8 32 32)');
+    const ring = document.createElementNS(NS, 'path');
+    ring.setAttribute('d', 'M32 12 52 32 32 52 12 32Z');
+    ring.setAttribute('fill', 'none');
+    ring.setAttribute('stroke', 'currentColor');
+    ring.setAttribute('stroke-width', '4');
+    const core = document.createElementNS(NS, 'path');
+    core.setAttribute('d', 'M32 26.5 37.5 32 32 37.5 26.5 32Z');
+    core.setAttribute('fill', 'var(--teal-2)');
+    group.appendChild(ring);
+    group.appendChild(core);
+    svg.appendChild(group);
+    return svg;
+  }
+
   // --- Toast ---
   let toastTimer = null;
   function toast(msg, kind) {
@@ -128,15 +157,95 @@
   }
 
   // --- Formatting ---
-  function fmtMoney(amountStr) {
-    // amount is a canonical decimal string like "12.34"
-    return String(amountStr == null ? '' : amountStr);
+  // Display-only money formatting. The API sends the canonical Solana Pay
+  // decimal ("25.5", "120", "0.001"), which must stay exact for the URI, the QR
+  // payload and copies. Everything a human reads goes through fmtAmount.
+  function fmtAmount(value) {
+    const raw = String(value == null ? '' : value).trim();
+    if (!/^\d+(\.\d+)?$/.test(raw)) return raw;
+    const parts = raw.split('.');
+    const whole = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const fraction = (parts[1] || '').replace(/0+$/, '').slice(0, 6);
+    return whole + '.' + fraction.padEnd(2, '0');
   }
+
+  // Single source of truth for the deployment network: the API's answer wins
+  // over the build-time default, and nothing renders a network word before the
+  // answer exists.
+  function network() {
+    return (APP.networkInfo && APP.networkInfo.network) || cfg.network || '';
+  }
+  function networkLabel(value) {
+    if (value === 'devnet') return 'Solana devnet';
+    if (value === 'mainnet-beta') return 'Solana mainnet';
+    return 'Solana';
+  }
+  function networkShort(value) {
+    if (value === 'devnet') return 'devnet';
+    if (value === 'mainnet-beta') return 'mainnet';
+    return 'Solana';
+  }
+
+  const STATUS_LABELS = {
+    draft: 'Draft',
+    pending: 'Pending',
+    approved: 'Approved',
+    rejected: 'Rejected',
+    suspended: 'Suspended',
+    paid: 'Paid',
+    review_required: 'Review required',
+    expired: 'Expired',
+    invalid: 'Invalid link',
+  };
+  function statusLabel(status) {
+    if (STATUS_LABELS[status]) return STATUS_LABELS[status];
+    return status ? status.charAt(0).toUpperCase() + status.slice(1) : '';
+  }
+  function statusTone(status) {
+    return status === 'pending' ? 'pending-pay' : status;
+  }
+
+  function setTitle(text) {
+    document.title = text ? text + ' · ' + PRODUCT : PRODUCT;
+  }
+
+  // Destructive actions ask first, in the user's own words, with the object
+  // named. Resolves true only on explicit confirmation.
+  function confirmAction({ title, body, confirmLabel, danger }) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'confirm';
+      const heading = el('h3', { text: title });
+      const text = el('p', { text: body });
+      const cancel = el('button', { type: 'button', class: 'btn ghost', text: 'Cancel' });
+      const ok = el('button', { type: 'button', class: 'btn ' + (danger ? 'danger' : 'primary'), text: confirmLabel || 'Confirm' });
+      const actions = el('div', { class: 'actions' }, cancel, ok);
+      dialog.appendChild(heading);
+      dialog.appendChild(text);
+      dialog.appendChild(actions);
+      document.body.appendChild(dialog);
+      let settled = false;
+      const close = (value) => {
+        if (settled) return;
+        settled = true;
+        dialog.close();
+        dialog.remove();
+        resolve(value);
+      };
+      cancel.addEventListener('click', () => close(false));
+      ok.addEventListener('click', () => close(true));
+      dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(false); });
+      dialog.addEventListener('click', (event) => { if (event.target === dialog) close(false); });
+      dialog.showModal();
+      cancel.focus();
+    });
+  }
+
   function fmtDate(iso) {
     if (!iso) return '—';
     const d = new Date(iso);
     if (isNaN(d)) return iso;
-    return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   }
   function timeLeft(iso) {
     if (!iso) return '—';
@@ -156,7 +265,10 @@
   APP.util = {
     b64url, b64urlJson, sha256B64url, randomB64url,
     b58encode, b58decode,
-    el, clear, esc, toast,
-    fmtMoney, fmtDate, timeLeft, shortAddr,
+    el, clear, esc, toast, mark,
+    fmtAmount, fmtDate, timeLeft, shortAddr,
+    network, networkLabel, networkShort,
+    statusLabel, statusTone, setTitle,
+    confirmAction,
   };
 })();

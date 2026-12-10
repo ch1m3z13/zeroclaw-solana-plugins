@@ -13,6 +13,15 @@ BIND_ADDR="${BIND_ADDR:-127.0.0.1:9080}"
 IDP_BIND="${IDP_BIND:-127.0.0.1:9081}"
 export BIND_ADDR IDP_BIND
 
+# Link previews have to be absolute URLs. The public origin is a deploy fact,
+# not a build fact, and the API already requires it in FRONTEND_ORIGIN. Fall back
+# to that instead of introducing another variable to get wrong. The substitution
+# is idempotent: after it runs the relative value is gone.
+PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-${FRONTEND_ORIGIN:-}}"
+if [ -n "${PUBLIC_ORIGIN}" ] && [ -f /app/web/index.html ]; then
+  sed -i "s#content=\"/og.png\"#content=\"${PUBLIC_ORIGIN}/og.png\"#g" /app/web/index.html
+fi
+
 /app/solana-payments-hosted serve &
 BACKEND_PID=$!
 

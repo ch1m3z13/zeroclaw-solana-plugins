@@ -1,5 +1,8 @@
 # Solana Payments
 
+**Tender** is the product name used in the UI. The repository, crates and binary keep
+the historical `solana-payments-*` names.
+
 Non-custodial Solana payment tooling: a hosted USDC invoice service with
 deployment-level Solana network profiles, an independently deployable frontend,
 a shared rule library, and optional ZeroClaw agent adapters.

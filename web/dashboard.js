@@ -98,9 +98,9 @@
       },
         U.el('span', { class: 'grow' },
           U.el('strong', { text: m.name }),
-          U.el('span', { class: 'muted small merchant-meta' }, (mm.role || '') + ' · ' + (m.status || '')),
+          U.el('span', { class: 'muted small merchant-meta' }, (mm.role || 'member')),
         ),
-        U.el('span', { class: 'status ' + (m.status || 'draft') }, m.status || ''),
+        U.el('span', { class: 'status ' + (m.status || 'draft') }, U.statusLabel(m.status || 'draft')),
       );
       const li = U.el('li', {}, select);
       ul.appendChild(li);
@@ -207,12 +207,13 @@
   // ---- Status / approval ----
   function statusSection(host, m) {
     const role = D.state.role || '';
-    const network = APP.networkInfo?.network || cfg.network;
+    const network = U.network();
     const isOwner = role === 'owner';
+    U.setTitle(m.name);
     const card = U.el('div', { class: 'card' },
       U.el('h2', {}, U.el('span', { class: 'hicon' }, '📋'), U.el('span', { text: m.name }),
-        U.el('span', { class: 'status ' + m.status, style: 'margin-left:8px' }, m.status)),
-      U.el('p', { class: 'sub' }, 'Your role: ' + (role || 'member') + ' · Network: ' + network),
+        U.el('span', { class: 'status ' + U.statusTone(m.status), style: 'margin-left:8px' }, U.statusLabel(m.status))),
+      U.el('p', { class: 'sub' }, 'Your role: ' + (role || 'member') + ' · Network: ' + U.networkLabel(network)),
     );
     const meta = U.el('div', {});
     meta.appendChild(U.el('div', { class: 'kv' }, U.el('span', { class: 'k' }, 'Merchant ID'), U.el('span', { class: 'v' }, m.id)));
@@ -242,8 +243,7 @@
   // ---- Wallet proof ----
   function walletSection(host, m) {
     const isOwner = (D.state.role || '') === 'owner';
-    const network = APP.networkInfo?.network || cfg.network;
-    const networkLabel = network === 'devnet' ? 'devnet' : 'mainnet';
+    const networkLabel = U.networkShort(U.network());
     const card = U.el('div', { class: 'card' },
       U.el('h2', {}, U.el('span', { class: 'hicon' }, '🔐'), 'Receiving wallet (' + networkLabel + ')'),
       U.el('p', { class: 'sub' }, 'Prove control of a ' + networkLabel + ' Solana address by signing a challenge with Phantom. This sets the default receiving wallet for new invoices. No keys are ever sent to the server.'),
