@@ -22,6 +22,15 @@ COPY idp/server.js /app/idp/server.js
 # Static SPA.
 COPY web/ /app/web/
 
+# Link previews need an absolute og:image. The deploy host knows the public
+# origin, the image build does not, so it is baked in here when supplied. The
+# entrypoint keeps a runtime attempt for deployments that inject it later.
+ARG PUBLIC_ORIGIN=""
+RUN if [ -n "$PUBLIC_ORIGIN" ]; then \
+      sed -i 's#content="/og.png"#content="'"$PUBLIC_ORIGIN"'/og.png"#g' /app/web/index.html; \
+      grep -q "content=\"$PUBLIC_ORIGIN/og.png\"" /app/web/index.html || exit 1; \
+    fi
+
 # Caddy + entrypoint.
 COPY deploy/catalyst/Caddyfile /etc/caddy/Caddyfile
 COPY deploy/catalyst/entrypoint.sh /app/entrypoint.sh
