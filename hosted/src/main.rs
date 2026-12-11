@@ -1,4 +1,4 @@
-use std::{process::ExitCode, time::Duration};
+use std::{future::Future, process::ExitCode, time::Duration};
 
 use solana_payments_hosted::{
     auth::Authenticator,
@@ -51,19 +51,34 @@ async fn run() -> Result<(), String> {
         return Err("Usage: solana-payments-hosted [serve|migrate|worker]".into());
     }
     let config = Config::from_env()?;
-    let pool = PgPoolOptions::new()
-        .max_connections(20)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&config.database_url)
-        .await
-        .map_err(|_| "Cannot connect to PostgreSQL")?;
+    // A dependency that is briefly unavailable at boot must not take the whole
+    // container down: it also serves the static app, and a crash loop leaves the
+    // edge returning 502 with no way back. Retry with backoff instead.
+    let database_url = config.database_url.clone();
+    let pool = retrying("PostgreSQL", move || {
+        let url = database_url.clone();
+        async move {
+            PgPoolOptions::new()
+                .max_connections(20)
+                .acquire_timeout(Duration::from_secs(10))
+                .connect(&url)
+                .await
+        }
+    })
+    .await
+    .map_err(|_| "Cannot connect to PostgreSQL")?;
     let store = Store::new(pool.clone());
     store.check_runtime_role().await?;
     store
         .ready()
         .await
         .map_err(|_| "Database schema is unavailable; apply migrations first")?;
-    let auth = Authenticator::new(&config).await?;
+    let auth_config = config.clone();
+    let auth = retrying("OIDC signing keys", move || {
+        let cfg = auth_config.clone();
+        async move { Authenticator::new(&cfg).await }
+    })
+    .await?;
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .map_err(|_| "Cannot bind HTTP listener")?;
@@ -82,6 +97,33 @@ async fn run() -> Result<(), String> {
     .map_err(|_| "HTTP server stopped unexpectedly".to_owned());
     pool.close().await;
     result
+}
+
+/// Retry a boot-time dependency with backoff (roughly three minutes in total),
+/// then surface the error. Long enough to ride out a restart or a brief network
+/// partition; short enough that a genuinely broken config still fails loudly.
+async fn retrying<T, E, F, Fut>(what: &str, mut op: F) -> Result<T, E>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+    E: std::fmt::Display,
+{
+    let mut delay = Duration::from_secs(1);
+    for attempt in 1..=12u32 {
+        match op().await {
+            Ok(value) => return Ok(value),
+            Err(error) => {
+                if attempt == 12 {
+                    tracing::error!(%error, "{} unavailable after {attempt} attempts", what);
+                    return Err(error);
+                }
+                tracing::warn!(%error, "{} unavailable (attempt {attempt}); retrying in {delay:?}", what);
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(20));
+            }
+        }
+    }
+    unreachable!("the loop returns on the last attempt")
 }
 
 async fn run_worker() -> Result<(), String> {
