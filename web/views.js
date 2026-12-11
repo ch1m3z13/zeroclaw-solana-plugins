@@ -319,6 +319,8 @@
           descEl.textContent = '';
           statusEl.textContent = 'Unavailable';
           statusEl.className = 'status draft';
+          const networkEl = card.querySelector('[data-network]');
+          if (networkEl) networkEl.textContent = '—';
           expiryEl.hidden = true;
           errorEl.textContent = 'The payment service is not responding. This page retries on its own and will update when it comes back.';
           errorEl.hidden = false;
