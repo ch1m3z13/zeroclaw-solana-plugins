@@ -126,7 +126,7 @@
         body: body != null ? JSON.stringify(body) : undefined,
       });
     } catch (e) {
-      const err = new Error('Network error — is the API reachable?');
+      const err = new Error('Couldn’t reach the server. Check your connection and try again.');
       err.network = true;
       throw err;
     }

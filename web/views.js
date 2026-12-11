@@ -102,6 +102,9 @@
     const card = U.el('div', { class: 'card checkout-card' });
     root.appendChild(card);
     U.setTitle('Checkout');
+    // Whether an invoice payload has ever arrived. A first-load failure needs a
+    // different sentence from a failed status refresh on an invoice already shown.
+    let loaded = false;
 
     // The API's network note is shown as quiet context, not as an alarm: the
     // payer is told what they are paying in, not frightened about it.
@@ -286,6 +289,8 @@
         setPaymentRequest(c.solana_pay_url, c.status);
         renderReceipt(c);
         errorEl.hidden = true;
+        retryBtn.hidden = true;
+        loaded = true;
         retryDelay = 10000;
         clearInterval(countdownTimer);
         expiryEl.hidden = c.status !== 'pending' || !Number.isFinite(Date.parse(expiresAt));
@@ -308,8 +313,20 @@
           expiryValue.textContent = '—';
           errorEl.textContent = 'This checkout link is not valid or was revoked.';
           errorEl.hidden = false;
+        } else if (!loaded) {
+          merchantEl.textContent = 'Invoice unavailable';
+          amountEl.textContent = '';
+          descEl.textContent = '';
+          statusEl.textContent = 'Unavailable';
+          statusEl.className = 'status draft';
+          expiryEl.hidden = true;
+          errorEl.textContent = 'The payment service is not responding. This page retries on its own and will update when it comes back.';
+          errorEl.hidden = false;
+          retryBtn.hidden = false;
+          scheduleRetry(retryDelay);
+          retryDelay = Math.min(retryDelay * 2, 60000);
         } else {
-          errorEl.textContent = 'Could not refresh invoice status. The displayed status may be out of date.';
+          errorEl.textContent = 'Could not refresh the status. What you see may be a moment out of date.';
           errorEl.hidden = false;
           retryBtn.hidden = false;
           scheduleRetry(retryDelay);
