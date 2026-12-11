@@ -20,3 +20,6 @@ target/
 MEMORY.md
 PR_BODY.md
 docs/compose
+
+# Database credentials handed over by the provider; never commit them.
+*-credentials.env
