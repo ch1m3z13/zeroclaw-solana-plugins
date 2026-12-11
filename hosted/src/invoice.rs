@@ -21,8 +21,8 @@ use crate::{
     store::{audit, context, lock, member, Store},
 };
 
-const DEVNET_WARNING: &str = "DEVNET TEST ONLY: manually switch your wallet to devnet. Tokens have no financial value. Settlement is updated by the separate worker from finalized devnet transactions.";
-const MAINNET_WARNING: &str = "MAINNET: this invoice requests real USDC with financial value. Verify the amount, recipient, and Solana mainnet network in your wallet before approving. Settlement is updated by the separate worker from finalized mainnet transactions.";
+const DEVNET_WARNING: &str = "Devnet: manually switch your wallet to devnet. These tokens have no financial value.";
+const MAINNET_WARNING: &str = "Mainnet: this invoice requests real USDC. Verify the amount, recipient, and network in your wallet before approving.";
 
 // Never derive Debug: the API-key variant contains credentials.
 pub enum InvoiceActor<'a> {
@@ -820,11 +820,9 @@ mod tests {
             .contains("Expected RPC verification"));
         assert_eq!(policy["warning"], DEVNET_WARNING);
         for required in [
-            "DEVNET TEST ONLY",
+            "Devnet",
             "manually switch",
             "no financial value",
-            "separate worker",
-            "finalized devnet transactions",
         ] {
             assert!(DEVNET_WARNING.contains(required), "{required}");
         }

@@ -28,7 +28,7 @@
     const canCreate = role === 'owner' || role === 'admin';
     const card = U.el('div', { class: 'card' },
       U.el('h2', {}, U.el('span', { class: 'hicon' }, '🧾'), networkLabel + ' USDC invoices'),
-      U.el('p', { class: 'sub' }, 'Exact-amount USDC invoices with a public checkout link. Each invoice expires in 30 minutes. The separate reconciliation worker verifies finalized transfers; this UI only displays the status returned by the API.'),
+      U.el('p', { class: 'sub' }, 'Exact-amount USDC invoices with a public checkout link. Each link expires in 30 minutes, and the status shown here is the one recorded on-chain.'),
     );
     host.appendChild(card);
 

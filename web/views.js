@@ -16,7 +16,7 @@
       U.el('div', { class: 'brand' }, U.el('span', { class: 'mark' }, U.mark(20)), 'Tender'),
       U.el('span', {
         class: 'badge ' + (network === 'devnet' ? 'devnet' : 'mainnet'),
-      }, network === 'devnet' ? 'DEVNET · test only' : 'MAINNET · real funds'),
+      }, network === 'devnet' ? 'Solana devnet' : 'Solana mainnet'),
       U.el('div', { class: 'spacer' }),
       opLink,
       sub ? U.el('span', { class: 'muted small' }, sub) : null,
@@ -35,9 +35,9 @@
           U.el('h1', { text: 'Tender' }),
           U.el('p', { text: 'USDC invoices that close themselves. Non-custodial, verified on Solana.' }),
         ),
-        U.el('div', { class: 'callout warn' }, network === 'devnet'
-          ? 'Devnet test deployment only. Tokens have no financial value. The separate reconciliation worker updates invoice status from finalized transactions.'
-          : 'Mainnet uses real USDC with financial value. Carefully verify the amount, recipient, and network in your wallet. Invoice status is updated by the separate reconciliation worker.'),
+        network === 'devnet'
+          ? U.el('p', { class: 'hint', style: 'margin:0 0 14px' }, 'Devnet deployment — these tokens have no value.')
+          : null,
         U.el('button', { class: 'btn primary block', onclick: APP.auth.startLogin, text: 'Sign in to continue' }),
         U.el('p', { class: 'hint', style: 'margin-top:14px' },
           'Sign-in is provided by this deployment’s configured identity provider.'),
@@ -103,9 +103,9 @@
     root.appendChild(card);
     U.setTitle('Checkout');
 
-    // The warning is network-specific, so it stays hidden until the invoice says
-    // which network it is on. A flash of the wrong warning is worse than none.
-    const warn = U.el('div', { class: 'callout warn checkout-warning', hidden: true });
+    // The API's network note is shown as quiet context, not as an alarm: the
+    // payer is told what they are paying in, not frightened about it.
+    const warn = U.el('p', { class: 'hint checkout-warning', hidden: true });
 
     card.appendChild(warn);
 
@@ -131,7 +131,7 @@
     const payBtn = U.el('button', { class: 'btn primary', text: 'Open payment request' });
     const copyBtn = U.el('button', { class: 'btn', text: 'Copy solana: URL' });
     actions.appendChild(payBtn); actions.appendChild(copyBtn);
-    const payHint = U.el('p', { class: 'hint checkout-pay-hint', hidden: true, text: 'Open the request in your wallet or scan the QR code. Verify the network, amount, and recipient before approving. The reconciliation worker confirms payment; this page never submits a transaction.' });
+    const payHint = U.el('p', { class: 'hint checkout-pay-hint', hidden: true, text: 'Open the request in your wallet or scan the code. You approve the transfer there — this page never moves funds and never sees your keys.' });
     const errorEl = U.el('div', { class: 'callout err', role: 'alert', hidden: true });
     const retryBtn = U.el('button', { class: 'btn sm', text: 'Retry status check', hidden: true });
 
@@ -204,7 +204,7 @@
       note.hidden = status === 'invalid';
       if (status === 'paid') {
         note.className = 'callout ok';
-        note.textContent = 'Payment received. The reconciliation worker confirmed this invoice from a finalized transaction; keep this page for your records.';
+        note.textContent = 'Paid. Confirmed on-chain from a finalized transaction. Keep this page for your records.';
       } else if (status === 'review_required') {
         note.className = 'callout warn';
         note.textContent = 'A payment was received but needs review before this invoice is marked paid. Do not send another payment — contact the merchant.';

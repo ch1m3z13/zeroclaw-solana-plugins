@@ -219,3 +219,70 @@ test('authorization page escapes reflected input and request errors are bounded'
   });
   assert.equal(oversized.status, 413);
 });
+
+test('access code gates token issuance, and the ungated page says what it is', async (t) => {
+  const { verifier, challenge } = pkce();
+  const state = crypto.randomBytes(16).toString('base64url');
+  const fields = {
+    sub: 'owner@demo.dev',
+    client_id: 'solana-payments-spa',
+    redirect_uri: redirectUri,
+    state,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+  };
+
+  const gated = await startIssuer(t, { IDP_ACCESS_CODE: 'correct-horse' });
+  const page = await fetch(new URL('/oidc/authorize?' + new URLSearchParams(fields), gated.origin));
+  const html = await page.text();
+  assert.equal(page.status, 200);
+  assert.match(html, /name="access_code"/);
+  assert.match(html, /Sign in — Tender/);
+  assert.doesNotMatch(html, /Choose a demo identity|Demo Owner|Devnet demo/i);
+
+  const wrong = await fetch(new URL('/oidc/authorize', gated.origin), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ ...fields, access_code: 'wrong' }),
+    redirect: 'manual',
+  });
+  assert.equal(wrong.status, 400);
+  assert.match(await wrong.text(), /Access code not accepted/);
+
+  const missing = await fetch(new URL('/oidc/authorize', gated.origin), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(fields),
+    redirect: 'manual',
+  });
+  assert.equal(missing.status, 400);
+
+  const right = await fetch(new URL('/oidc/authorize', gated.origin), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ ...fields, access_code: 'correct-horse' }),
+    redirect: 'manual',
+  });
+  assert.equal(right.status, 302);
+  const code = new URL(right.headers.get('location')).searchParams.get('code');
+  assert.ok(code);
+
+  const token = await fetch(new URL('/oidc/token', gated.origin), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      client_id: 'solana-payments-spa',
+      redirect_uri: redirectUri,
+      code,
+      code_verifier: verifier,
+    }),
+  });
+  assert.equal(token.status, 200);
+
+  const open = await startIssuer(t);
+  const openHtml = await (await fetch(new URL('/oidc/authorize?' + new URLSearchParams(fields), open.origin))).text();
+  assert.match(openHtml, /does not verify account ownership/);
+  assert.doesNotMatch(openHtml, /devnet test deployment/i);
+});
+

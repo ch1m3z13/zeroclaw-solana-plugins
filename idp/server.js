@@ -48,6 +48,10 @@ const cfg = {
   clientId: process.env.IDP_CLIENT_ID || 'solana-payments-spa',
   redirectUri:
     process.env.IDP_REDIRECT_URI || 'http://127.0.0.1:8081/oidc/callback',
+  // When set, the authorize page requires this code before it will issue a
+  // token. Deployments that hold real funds must set it; without it the page
+  // is an identity picker and says so.
+  accessCode: process.env.IDP_ACCESS_CODE || '',
 };
 
 if (process.env.NODE_ENV === 'production') {
@@ -119,20 +123,18 @@ const jwks = {
   ],
 };
 
-// --- Demo identities ---------------------------------------------------------
+// --- Accounts ---------------------------------------------------------------
 // sub is the provider subject the backend keys identity by (issuer, subject).
 const IDENTITIES = [
   {
     sub: 'owner@demo.dev',
-    name: 'Demo Owner',
-    email: 'owner@demo.dev',
-    role: 'Owner of a demo merchant',
+    name: 'Merchant owner',
+    role: 'Issues invoices and verifies the receiving wallet',
   },
   {
     sub: cfg.operatorSub,
-    name: 'Demo Operator',
-    email: cfg.operatorSub,
-    role: 'Independent operator (approval queue)',
+    name: 'Review operator',
+    role: 'Reviews merchant onboarding',
   },
 ];
 
@@ -190,6 +192,12 @@ function escapeHtml(value) {
   })[char]);
 }
 
+function accessCodeMatches(candidate) {
+  const expected = crypto.createHash('sha256').update(String(cfg.accessCode)).digest();
+  const actual = crypto.createHash('sha256').update(String(candidate || '')).digest();
+  return crypto.timingSafeEqual(expected, actual);
+}
+
 function validateAuthorizeRequest(request) {
   if (request.client_id !== cfg.clientId) return 'Unknown client.';
   if (request.redirect_uri !== cfg.redirectUri) return 'Invalid redirect URI.';
@@ -202,27 +210,25 @@ function validateAuthorizeRequest(request) {
 }
 
 function loginPage(query, error) {
+  const selected = query.get('sub') || (IDENTITIES[0] && IDENTITIES[0].sub) || '';
   const ids = IDENTITIES.map(
     (id) => `
-      <form method="POST" action="${cfg.base}/authorize" class="id">
-        <input type="hidden" name="sub" value="${escapeHtml(id.sub)}">
-        <input type="hidden" name="client_id" value="${escapeHtml(query.get('client_id'))}">
-        <input type="hidden" name="redirect_uri" value="${escapeHtml(query.get('redirect_uri'))}">
-        <input type="hidden" name="state" value="${escapeHtml(query.get('state'))}">
-        <input type="hidden" name="code_challenge" value="${escapeHtml(query.get('code_challenge'))}">
-        <input type="hidden" name="code_challenge_method" value="${escapeHtml(query.get('code_challenge_method'))}">
-        <div class="who">
-          <strong>${escapeHtml(id.name)}</strong>
-          <span>${escapeHtml(id.email)}</span>
-          <small>${escapeHtml(id.role)}</small>
-        </div>
-        <button type="submit">Continue as ${escapeHtml(id.name)}</button>
-      </form>`
+        <label class="id">
+          <input type="radio" name="sub" value="${escapeHtml(id.sub)}"${id.sub === selected ? ' checked' : ''} required>
+          <span class="who">
+            <strong>${escapeHtml(id.name)}</strong>
+            <small>${escapeHtml(id.role)}</small>
+          </span>
+        </label>`
   ).join('\n');
+  const hidden = ['client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method']
+    .map((key) => `<input type="hidden" name="${key}" value="${escapeHtml(query.get(key))}">`)
+    .join('\n        ');
+  const gated = Boolean(cfg.accessCode);
   const err = error ? `<div class="err">${escapeHtml(error)}</div>` : '';
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in — devnet demo IdP</title>
+<title>Sign in — Tender</title>
 <style>
   :root{--navy:#0f172a;--slate:#1e293b;--teal:#0d9488;--txt:#e2e8f0;--mut:#94a3b8}
   *{box-sizing:border-box}
@@ -230,25 +236,34 @@ function loginPage(query, error) {
   .card{width:100%;max-width:420px;background:var(--slate);border:1px solid #334155;border-radius:16px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.4)}
   h1{font-size:20px;margin:0 0 4px}
   .sub{color:var(--mut);font-size:13px;margin:0 0 20px}
-  .id{display:flex;align-items:center;justify-content:space-between;gap:14px;border:1px solid #334155;border-radius:12px;padding:14px;margin:12px 0}
+  .id{display:flex;align-items:center;gap:12px;border:1px solid #334155;border-radius:12px;padding:14px;margin:10px 0;cursor:pointer}
+  .id:hover{border-color:#475569}
+  .id input{accent-color:var(--teal);width:18px;height:18px;flex:0 0 auto}
   .who{display:flex;flex-direction:column;gap:2px}
-  .who span{color:var(--teal);font-size:13px}
+  .who strong{font-size:14px}
   .who small{color:var(--mut);font-size:12px}
-  button{background:var(--teal);color:#04211d;border:0;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;white-space:nowrap}
+  .field{display:flex;flex-direction:column;gap:6px;color:var(--mut);font-size:12px;font-weight:600;margin:4px 0 14px}
+  .field input{width:100%;background:#0f172a;color:var(--txt);border:1px solid #334155;border-radius:10px;padding:10px 12px;font:inherit;font-size:14px}
+  .note{color:var(--mut);font-size:12px;margin:14px 0 0}
+  button{width:100%;background:var(--teal);color:#04211d;border:0;border-radius:10px;padding:11px 16px;font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap}
   button:hover{filter:brightness(1.1)}
   .badge{display:inline-block;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#fbbf24;border:1px solid #78570f;border-radius:999px;padding:2px 10px;margin-bottom:14px}
   .err{background:#7f1d1d;color:#fecaca;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}
 </style></head><body>
   <div class="card">
-    <div class="badge">Devnet demo · not production</div>
+    ${gated ? '' : '<div class="badge">Test issuer</div>'}
     <h1>Sign in</h1>
-    <p class="sub">Choose a demo identity to mint an access token for the Solana payments API.</p>
+    <p class="sub">${gated
+      ? 'Enter the access code for this deployment, then choose an account.'
+      : 'Choose an account provisioned for this deployment.'}</p>
     ${err}
-    ${ids}
-    <p class="sub" style="margin-top:18px;font-size:12px">
-      This issuer is for a devnet test deployment only. Tokens carry
-      <code>email_verified:true</code> and have no real-account binding.
-    </p>
+    <form method="POST" action="${cfg.base}/authorize">
+        ${hidden}
+        ${gated ? '<label class="field">Access code<input type="password" name="access_code" autocomplete="current-password" required></label>' : ''}
+        ${ids}
+        <button type="submit">Continue</button>
+    </form>
+    ${gated ? '' : '<p class="note">This issuer does not verify account ownership.</p>'}
   </div>
 </body></html>`;
 }
@@ -380,8 +395,14 @@ const server = http.createServer(async (req, res) => {
         const form = await parseForm(req);
         const identity = IDENTITIES.find((id) => id.sub === form.sub);
         const problem = validateAuthorizeRequest(form);
-        if (!identity || problem) {
-          sendHtml(res, 400, loginPage(new URLSearchParams(form), problem || 'Unknown demo identity.'));
+        const gate = cfg.accessCode ? accessCodeMatches(form.access_code) : true;
+        // Slow a wrong code down; the comparison itself is constant time.
+        if (!gate) await new Promise((resolve) => setTimeout(resolve, 250));
+        if (!identity || problem || !gate) {
+          const query = new URLSearchParams(form);
+          query.delete('access_code');
+          const message = problem || (!gate ? 'Access code not accepted.' : 'Unknown account.');
+          sendHtml(res, 400, loginPage(query, message));
           return;
         }
 
@@ -488,7 +509,7 @@ server.on('clientError', (_error, socket) => {
 });
 server.listen(port, host, () => {
   const actualPort = server.address().port;
-  console.log(`[idp] demo OIDC issuer listening on http://${host}:${actualPort}${cfg.base}`);
+  console.log(`[idp] identity issuer listening on http://${host}:${actualPort}${cfg.base}`);
   console.log(`[idp] issuer=${cfg.issuer}`);
   console.log(`[idp] jwks=${cfg.issuer}/jwks.json`);
 });
